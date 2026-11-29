@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions, ideas and general feedback
+    url: https://github.com/Dish-Soap-Apps/DishSoapDaw/discussions
+    about: Ask a question, share an idea or tell us what you think. Help > Send feedback in Dish Soap opens this too.
+  - name: Report a security problem privately
+    url: https://github.com/Dish-Soap-Apps/DishSoapDaw/security/advisories/new
+    about: Please don't describe security problems in a public issue.

@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "dataset": "NSynth test set",
+  "dataset_url": "https://magenta.tensorflow.org/datasets/nsynth",
+  "license": "CC BY 4.0",
+  "fixtures": [
+    { "file": "nsynth/vocal_acoustic_000-050-025.wav", "source_id": "vocal_acoustic_000-050-025", "midi": 50, "velocity": 25, "reference_start": 0.0, "reference_end": 3.0 },
+    { "file": "nsynth/vocal_acoustic_000-057-127.wav", "source_id": "vocal_acoustic_000-057-127", "midi": 57, "velocity": 127, "reference_start": 0.0, "reference_end": 3.0 },
+    { "file": "nsynth/vocal_acoustic_000-060-050.wav", "source_id": "vocal_acoustic_000-060-050", "midi": 60, "velocity": 50, "reference_start": 0.0, "reference_end": 3.0 },
+    { "file": "nsynth/vocal_acoustic_000-064-075.wav", "source_id": "vocal_acoustic_000-064-075", "midi": 64, "velocity": 75, "reference_start": 0.0, "reference_end": 3.0 },
+    { "file": "nsynth/vocal_acoustic_000-067-075.wav", "source_id": "vocal_acoustic_000-067-075", "midi": 67, "velocity": 75, "reference_start": 0.0, "reference_end": 3.0 },
+    { "file": "nsynth/vocal_acoustic_000-070-075.wav", "source_id": "vocal_acoustic_000-070-075", "midi": 70, "velocity": 75, "reference_start": 0.0, "reference_end": 3.0 }
+  ],
+  "technique_fixtures": [
+    { "file": "vocalset-demo/f2-straight.wav", "source_id": "f2_scales_straight_e.wav", "singer": "f2", "technique": "straight", "sha256": "e8dbb87f59a4b9db86ff4eca4d6ab455015c691ecfb1cdbe1da5e545dd19a521" },
+    { "file": "vocalset-demo/f2-vibrato.wav", "source_id": "f2_scales_vibrato_a(1).wav", "singer": "f2", "technique": "vibrato", "sha256": "680d2aae44fc85aa41ffc13044af33ca10df9a2df910b3b9fd3070a25edb8448" },
+    { "file": "vocalset-demo/f2-breathy.wav", "source_id": "f2_scales_breathy_e.wav", "singer": "f2", "technique": "breathy", "sha256": "87854b6b8c6139fc23ee0851f79867fb18b6441926757c20f2eb15c980081ea6" },
+    { "file": "vocalset-demo/f2-vocal-fry.wav", "source_id": "f2_scales_vocal_fry_o.wav", "singer": "f2", "technique": "vocal-fry", "sha256": "308530aa07e6372c8098a942151880097f40931f107f5e914594536144a06625" },
+    { "file": "vocalset-demo/f2-belt.wav", "source_id": "f2_scales_belt_a.wav", "singer": "f2", "technique": "belt", "sha256": "455be81f63eb927ed06fd0964c27bd1fe39ee0c3793acbe57f9d22c765ef0fe0" },
+    { "file": "vocalset-demo/f2-spoken.wav", "source_id": "f2_row_spoken.wav", "singer": "f2", "technique": "spoken", "sha256": "30158c570572116dc84b9a1f289151b85a10d96a805f31fccd154bd0542af4c0" }
+  ],
+  "annotated_fixtures": [
+    { "audio": "vocalset-lossless/audio/f9_scales_straight_e.wav", "annotation": "vocalset-lossless/annotations/f9_scales_straight_e.csv", "pitch_annotation": "vocalset-lossless/pitch-contours/f9_scales_straight_e.csv", "source_id": "f9_scales_straight_e", "singer": "f9", "technique": "straight", "audio_sha256": "379db93f3a6283e6402ee5ce7e2adc1b6fd516526f66b20332648490bdd9f824", "annotation_sha256": "597d77aca005d2c00a7e9b390f705a8592c9190106dd35751fb861ed435d5d96", "pitch_sha256": "7b8265cb38b2be5ca6b4e5c2e6920391d240c2c15d3f80f35a242515cc6275ff" },
+    { "audio": "vocalset-lossless/audio/f7_scales_breathy_a.wav", "annotation": "vocalset-lossless/annotations/f7_scales_breathy_a.csv", "pitch_annotation": "vocalset-lossless/pitch-contours/f7_scales_breathy_a.csv", "source_id": "f7_scales_breathy_a", "singer": "f7", "technique": "breathy", "audio_sha256": "5d1c1a458b055c6c4a7d1b18441cf7904b9535516e043120b56dd360daf9ed55", "annotation_sha256": "2436e74b4d6d3078ce8d68ca23be63feb692e64c883f570dc292ea6d4e1d755e", "pitch_sha256": "acc26568b50c5288576b5930ebe734c2d36500da9b9ee0972f3f81b1c70b79b5" },
+    { "audio": "vocalset-lossless/audio/f3_scales_vibrato_a.wav", "annotation": "vocalset-lossless/annotations/f3_scales_vibrato_a.csv", "pitch_annotation": "vocalset-lossless/pitch-contours/f3_scales_vibrato_a.csv", "source_id": "f3_scales_vibrato_a", "singer": "f3", "technique": "vibrato", "audio_sha256": "9b050c07c3441dafd5850f1bcacec7a2868da6d77ca86530c45501c7b618f23f", "annotation_sha256": "adea46e880b99bb75c08ff592e1beaebcdc9f95a820a1a0f8b15b931246676f2", "pitch_sha256": "c890790bab3fc5175156abf3c12cff9dc12fb4a74772a024fd81e075b7a7ab41" },
+    { "audio": "vocalset-lossless/audio/m1_scales_belt_a.wav", "annotation": "vocalset-lossless/annotations/m1_scales_belt_a.csv", "pitch_annotation": "vocalset-lossless/pitch-contours/m1_scales_belt_a.csv", "source_id": "m1_scales_belt_a", "singer": "m1", "technique": "belt", "audio_sha256": "43e50e700a56d7387f87c296418e96876d25f0da9046dea46505bb806d9bc70d", "annotation_sha256": "a81b6e36d97ed1c25fddfb79c8c2fc7f3a9722a59febb99d1bb5457b66f4aa9c", "pitch_sha256": "10301398a1dc8ec104ae6f3e37a9e5c9d7bb62f209d95106489f82b03c66afaf" },
+    { "audio": "vocalset-lossless/audio/m9_row_spoken.wav", "annotation": "vocalset-lossless/annotations/m9_row_spoken.csv", "pitch_annotation": "vocalset-lossless/pitch-contours/m9_row_spoken.csv", "source_id": "m9_row_spoken", "singer": "m9", "technique": "spoken", "audio_sha256": "129ad1844a9001a0ff28a1848adc30232e0cf6ac8aedd6df9e87deb76205fa9e", "annotation_sha256": "eedcfcf7fa63a6626233ef12d4c0683e68d4c12c7d27bbb9ec84667c9f8a4cce", "pitch_sha256": "e4159be3f4c6c7e942312cbfe901af92a025d3d1960e8dddcefea8d660b70311" }
+  ],
+  "lossless_stress_fixtures": [
+    { "file": "vocalset-lossless/audio/m5_scales_vocal_fry_o.wav", "source_id": "m5_scales_vocal_fry_o", "singer": "m5", "technique": "vocal-fry", "sha256": "05a32788afad5631a7a6ba7d7b187f33e58fcb67e714006b16788f3ad4875342", "annotation": null, "expected_suitability": "review" }
+  ]
+}

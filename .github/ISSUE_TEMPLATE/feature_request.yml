@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest a workflow improvement or a new capability.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Early or open-ended ideas also fit well in
+        [Discussions](https://github.com/Dish-Soap-Apps/DishSoapDaw/discussions), where others
+        can weigh in before it becomes a request.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe the music or production task, not only the control you'd add.
+    validations:
+      required: true
+  - type: textarea
+    id: obstacle
+    attributes:
+      label: What gets in the way today?
+      description: What you do now instead, and what makes it slow, awkward or impossible.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you imagine it working. Examples from other tools are welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of Dish Soap?
+      options:
+        - Playback, recording or audio devices
+        - Arrangement and timeline
+        - Mixer, routing or automation
+        - MIDI editing
+        - Audio editing or Dish Soap Audio
+        - Bundled instruments and effects
+        - Plug-in hosting
+        - Saving, opening or exporting
+        - Agent access
+        - Something else

@@ -1,0 +1,43 @@
+# Build output
+/build/
+/build-*/
+/cmake-build-*/
+
+# Dependencies fetched at configure time (JUCE via FetchContent)
+/_deps/
+
+# macOS / editor noise
+.DS_Store
+*.swp
+.idea/
+.vscode/
+*.user
+
+# Local archives
+files.zip
+Modern app interface design.zip
+
+# Local assistant configuration and notes (not project documentation)
+.claude/
+.codex/
+.agents/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+AGENTS.local.md
+CODEX.md
+
+# Python/tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ccache/
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx

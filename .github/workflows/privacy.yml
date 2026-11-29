@@ -1,0 +1,26 @@
+name: Public repository privacy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    name: Privacy and repository hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check published files
+        run: python3 scripts/check_public_repo_privacy.py --tracked
+
+      - name: Check reachable history
+        run: python3 scripts/check_public_repo_privacy.py --history

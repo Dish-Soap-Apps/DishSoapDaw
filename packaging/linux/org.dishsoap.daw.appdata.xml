@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.dishsoap.daw</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <name>Dish Soap</name>
+  <summary>A music production workstation with bundled instruments and effects</summary>
+  <developer id="org.dishsoap">
+    <name>EpicureofCrayons</name>
+  </developer>
+  <url type="homepage">https://github.com/Dish-Soap-Apps/DishSoapDaw</url>
+  <url type="bugtracker">https://github.com/Dish-Soap-Apps/DishSoapDaw/issues</url>
+  <description>
+    <p>
+      Dish Soap is a cross-platform digital audio workstation with recording,
+      arranging, mixing, audio editing, MIDI tools, and a bundled VST3 suite.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.dishsoap.daw.desktop</launchable>
+  <provides>
+    <binary>dish-soap</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-08-11"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

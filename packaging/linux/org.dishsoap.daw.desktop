@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dish Soap
+Comment=Cross-platform digital audio workstation
+Exec=dish-soap
+Icon=dish-soap
+Terminal=false
+Categories=AudioVideo;Audio;AudioVideoEditing;
+StartupWMClass=Dish Soap

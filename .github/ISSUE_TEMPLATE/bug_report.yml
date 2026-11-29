@@ -1,0 +1,90 @@
+name: Bug report
+description: Something in Dish Soap doesn't work as it should.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. In Dish Soap, **Help > Report a bug** opens this form with your
+        version and system details already filled in.
+
+        Please search the [existing issues](https://github.com/Dish-Soap-Apps/DishSoapDaw/issues)
+        first. Questions and ideas are welcome in
+        [Discussions](https://github.com/Dish-Soap-Apps/DishSoapDaw/discussions). For a security
+        problem, [report it privately](https://github.com/Dish-Soap-Apps/DishSoapDaw/security/advisories/new)
+        instead of here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The fewest steps that make it happen, starting from a new project if you can.
+      placeholder: |
+        1. Create a MIDI track and add Dish Soap WaveTable
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only once so far
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of Dish Soap?
+      options:
+        - Playback, recording or audio devices
+        - Arrangement and timeline
+        - Mixer, routing or automation
+        - MIDI editing
+        - Audio editing or Dish Soap Audio
+        - A bundled instrument or effect
+        - A third-party plug-in
+        - Saving, opening or exporting
+        - Agent access
+        - Installing or starting the app
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Dish Soap version
+      description: Shown in Help > About. Filled in for you by Help > Report a bug.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: System details
+      description: >-
+        Filled in by Help > Report a bug, or paste Help > Copy system info. Add your audio
+        interface, and the plug-in and preset involved, if they matter.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: >-
+        Screenshots, a short project or audio file that shows the problem, or crash output.
+        Attachments are public, so share only material you have the right to share.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before you submit
+      options:
+        - label: I've removed anything personal (names, file paths, private recordings, keys) from this report.
+          required: true

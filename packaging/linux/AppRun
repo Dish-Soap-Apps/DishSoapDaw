@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+appdir="${APPDIR:-$(cd -- "$(dirname -- "$0")" && pwd)}"
+bin_dir="${appdir}/usr/bin"
+
+# JUCE honours VST3_PATH on Linux. Keep the relocatable bundled suite first,
+# then retain any paths supplied by the user.
+export VST3_PATH="${bin_dir}/VST3${VST3_PATH:+:${VST3_PATH}}"
+
+if [[ "${1:-}" == "--dishsoap-audio" ]]; then
+    shift
+    exec "${bin_dir}/Dish Soap Audio" "$@"
+fi
+
+# The agent-access helper, for MCP clients: the AppImage's mount point changes
+# on every launch, so clients run the AppImage itself with this switch (see
+# docs/AGENT_ACCESS.md). It speaks MCP on stdin/stdout; print nothing else.
+if [[ "${1:-}" == "--dishsoap-mcp" ]]; then
+    shift
+    exec "${bin_dir}/dishsoap-mcp" "$@"
+fi
+
+exec "${bin_dir}/Dish Soap" "$@"

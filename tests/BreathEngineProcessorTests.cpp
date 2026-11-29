@@ -1,0 +1,427 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "instruments/breathengine/BreathEngine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+using Catch::Approx;
+using namespace dishsoap;
+
+namespace
+{
+    constexpr double rate = 48000.0;
+    struct Event { int sample; juce::MidiMessage message; };
+    struct Result
+    {
+        std::vector<float> left, right;
+        bool finite = true;
+        float peak = 0.0f;
+        double energy = 0.0;
+    };
+
+    void setParameter (BreathEngineProcessor& processor, const juce::String& id, float value)
+    {
+        auto* parameter = processor.getState().getParameter (id);
+        REQUIRE (parameter != nullptr);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    }
+
+    Result render (BreathEngineProcessor& processor, int total, int blockSize,
+                   const std::vector<Event>& events = {})
+    {
+        Result result;
+        result.left.resize ((size_t) total);
+        result.right.resize ((size_t) total);
+        for (int position = 0; position < total; position += blockSize)
+        {
+            const int count = std::min (blockSize, total - position);
+            juce::MidiBuffer midi;
+            for (const auto& event : events)
+                if (event.sample >= position && event.sample < position + count)
+                    midi.addEvent (event.message, event.sample - position);
+            juce::AudioBuffer<float> audio (2, count);
+            audio.clear();
+            processor.processBlock (audio, midi);
+            for (int sample = 0; sample < count; ++sample)
+                for (int channel = 0; channel < 2; ++channel)
+                {
+                    const float value = audio.getSample (channel, sample);
+                    result.finite &= std::isfinite (value);
+                    result.peak = std::max (result.peak, std::abs (value));
+                    result.energy += (double) value * value;
+                    (channel == 0 ? result.left : result.right)[(size_t) (position + sample)] = value;
+                }
+        }
+        return result;
+    }
+
+    std::vector<Event> phrase()
+    {
+        return {
+            {0,juce::MidiMessage::noteOn(1,55,.68f)}, {9000,juce::MidiMessage::noteOff(1,55)},
+            {9600,juce::MidiMessage::noteOn(1,60,.78f)}, {19000,juce::MidiMessage::noteOff(1,60)},
+            {19600,juce::MidiMessage::noteOn(1,64,.88f)}, {29200,juce::MidiMessage::noteOff(1,64)},
+            {29800,juce::MidiMessage::noteOn(1,67,.82f)}, {43000,juce::MidiMessage::noteOff(1,67)}
+        };
+    }
+
+    double difference (const std::vector<float>& a, const std::vector<float>& b)
+    {
+        double result = 0.0;
+        for (size_t index = 0; index < a.size(); ++index)
+        {
+            const double delta = (double) a[index] - b[index];
+            result += delta * delta;
+        }
+        return result;
+    }
+
+    // The BreathEngineAuditionRender phrase the bank is calibrated on.
+    std::vector<Event> auditionPhrase()
+    {
+        struct Note { int start, length, number; float velocity; };
+        constexpr std::array<Note, 8> notes {{
+            {0,24000,55,.64f}, {25000,23500,60,.76f}, {49500,23500,62,.82f},
+            {74000,30000,64,.90f}, {105000,22500,67,.86f}, {128500,22500,65,.78f},
+            {152000,25000,62,.72f}, {178000,42000,60,.88f}
+        }};
+        std::vector<Event> events;
+        for (const auto& note : notes)
+        {
+            events.push_back ({ note.start, juce::MidiMessage::noteOn (1, note.number, note.velocity) });
+            events.push_back ({ note.start + note.length, juce::MidiMessage::noteOff (1, note.number) });
+        }
+        events.push_back ({ 96000, juce::MidiMessage::controllerEvent (1, 2, 108) });
+        events.push_back ({ 96000, juce::MidiMessage::channelPressureChange (1, 78) });
+        return events;
+    }
+
+    // RMS in dBFS of the five-second audition phrase. program < 0 keeps the
+    // defaults; modelToUse < 0 keeps the program's own model.
+    float auditionLevel (int program, int modelToUse = -1)
+    {
+        BreathEngineProcessor processor;
+        if (program >= 0) processor.setCurrentProgram (program);
+        if (modelToUse >= 0) setParameter (processor, "model", (float) modelToUse);
+        processor.prepareToPlay (rate, 128);
+        constexpr int total = 5 * (int) rate;
+        const auto result = render (processor, total, 128, auditionPhrase());
+        return (float) (10.0 * std::log10 (result.energy / (2.0 * total)));
+    }
+
+    float median (std::vector<float> values)
+    {
+        std::sort (values.begin(), values.end());
+        const size_t middle = values.size() / 2;
+        return values.size() % 2 == 1 ? values[middle] : .5f * (values[middle - 1] + values[middle]);
+    }
+
+    std::vector<float> renderModel (int modelToUse, float breath = .72f)
+    {
+        BreathEngineProcessor processor;
+        setParameter (processor, "model", (float) modelToUse);
+        setParameter (processor, "breath", breath);
+        setParameter (processor, "attack", .003f);
+        setParameter (processor, "room", 0.0f);
+        processor.prepareToPlay (rate, 128);
+        return render (processor, 24000, 128,
+                       {{0,juce::MidiMessage::noteOn(1,60,.86f)}}).left;
+    }
+}
+
+TEST_CASE ("Breath Engine accepts mono and stereo output layouts")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor processor;
+    juce::AudioProcessor::BusesLayout mono, stereo;
+    mono.outputBuses.add (juce::AudioChannelSet::mono());
+    stereo.outputBuses.add (juce::AudioChannelSet::stereo());
+    CHECK (processor.isBusesLayoutSupported (mono));
+    CHECK (processor.isBusesLayoutSupported (stereo));
+}
+
+TEST_CASE ("Every Breath Engine factory program is audible finite and bounded")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor names;
+    REQUIRE (names.getNumPrograms() == 32);
+    CHECK (names.getProgramName (0) == "Init Breath Engine");
+    CHECK (names.getProgramName (31) == "Last Exhale");
+    for (int program = 0; program < names.getNumPrograms(); ++program)
+    {
+        BreathEngineProcessor processor;
+        processor.setCurrentProgram (program);
+        processor.prepareToPlay (rate, 257);
+        const auto result = render (processor, 52000, 257, phrase());
+        INFO (program << ": " << names.getProgramName (program));
+        CHECK (result.finite);
+        CHECK (result.energy > 1.0e-7);
+        CHECK (result.peak <= 1.0001f);
+    }
+}
+
+TEST_CASE ("Flute reed sax brass and hybrid exciters remain distinct")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    std::array<std::vector<float>, 5> models;
+    for (int model = 0; model < 5; ++model) models[(size_t) model] = renderModel (model);
+    for (int first = 0; first < 5; ++first)
+        for (int second = first + 1; second < 5; ++second)
+        {
+            INFO (first << " vs " << second);
+            CHECK (difference (models[(size_t) first], models[(size_t) second]) > .0001);
+        }
+}
+
+TEST_CASE ("Breath pressure and acoustic geometry alter the source model")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    CHECK (difference (renderModel (2, .22f), renderModel (2, .94f)) > .0001);
+    auto make = [] (float reed, float bore, float bell)
+    {
+        BreathEngineProcessor processor;
+        setParameter (processor, "model", 1.0f);
+        setParameter (processor, "reed", reed);
+        setParameter (processor, "bore", bore);
+        setParameter (processor, "bell", bell);
+        setParameter (processor, "attack", .003f);
+        processor.prepareToPlay (rate, 128);
+        return render (processor, 22000, 128,
+                       {{0,juce::MidiMessage::noteOn(1,57,.84f)}}).left;
+    };
+    CHECK (difference (make (.12f,.25f,.18f), make (.88f,.82f,.91f)) > .0001);
+}
+
+TEST_CASE ("Poly mono and legato modes enforce distinct voice behavior")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    auto activeAfterChord = [] (int mode)
+    {
+        BreathEngineProcessor processor;
+        setParameter (processor, "voiceMode", (float) mode);
+        processor.prepareToPlay (rate, 128);
+        render (processor, 6000, 128, {
+            {0,juce::MidiMessage::noteOn(1,60,.8f)}, {1200,juce::MidiMessage::noteOn(1,64,.8f)},
+            {2400,juce::MidiMessage::noteOn(1,67,.8f)}});
+        return processor.uiActiveVoices.load();
+    };
+    CHECK (activeAfterChord (0) == 3);
+    CHECK (activeAfterChord (2) == 1);
+    CHECK (activeAfterChord (1) >= 1);
+}
+
+TEST_CASE ("Sustain holds a bore and panic releases it")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor processor;
+    setParameter (processor, "release", .02f);
+    processor.prepareToPlay (rate, 128);
+    render (processor, 9000, 128, {
+        {0,juce::MidiMessage::noteOn(1,57,.8f)},
+        {1800,juce::MidiMessage::controllerEvent(1,64,127)},
+        {3600,juce::MidiMessage::noteOff(1,57)}});
+    CHECK (processor.uiActiveVoices.load() == 1);
+    render (processor, 12000, 128, {{0,juce::MidiMessage::allSoundOff(1)}});
+    CHECK (processor.uiActiveVoices.load() == 0);
+}
+
+TEST_CASE ("Breath controller pitch pressure timbre and mod wheel are expressive")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    auto make = [] (bool expressionEvents)
+    {
+        BreathEngineProcessor processor;
+        processor.prepareToPlay (rate, 128);
+        std::vector<Event> events {{0,juce::MidiMessage::noteOn(1,60,.78f)}};
+        if (expressionEvents)
+        {
+            events.push_back ({2500,juce::MidiMessage::pitchWheel(1,12288)});
+            events.push_back ({2500,juce::MidiMessage::channelPressureChange(1,112)});
+            events.push_back ({2500,juce::MidiMessage::controllerEvent(1,2,118)});
+            events.push_back ({2500,juce::MidiMessage::controllerEvent(1,74,105)});
+            events.push_back ({2500,juce::MidiMessage::controllerEvent(1,1,110)});
+        }
+        return render (processor, 22000, 128, events).left;
+    };
+    CHECK (difference (make (false), make (true)) > .0001);
+}
+
+TEST_CASE ("Breath Engine is callback-size invariant")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor small, large;
+    small.setCurrentProgram (30);
+    large.setCurrentProgram (30);
+    small.prepareToPlay (rate, 64);
+    large.prepareToPlay (rate, 511);
+    const auto a = render (small, 68000, 64, phrase());
+    const auto b = render (large, 68000, 511, phrase());
+    float maximum = 0.0f;
+    for (size_t index = 0; index < a.left.size(); ++index)
+        maximum = std::max (maximum, std::abs (a.left[index] - b.left[index]));
+    CHECK (maximum < 1.0e-6f);
+}
+
+TEST_CASE ("Breath Engine recalls every acoustic and performance control")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    const std::vector<std::pair<juce::String,float>> values {
+        {"model",4},{"voiceMode",2},{"breath",.81f},{"embouchure",.73f},{"reed",.62f},
+        {"bore",.54f},{"bell",.68f},{"turbulence",.31f},{"attack",.47f},{"release",3.2f},
+        {"overblow",.72f},{"growl",.58f},{"vibratoRate",6.4f},{"vibratoDepth",.42f},
+        {"keyNoise",.33f},{"brightness",9182},{"body",.64f},{"room",.47f},{"width",.88f},
+        {"output",-7.3f},{"pitchRange",3}
+    };
+    BreathEngineProcessor source;
+    for (const auto& value : values) setParameter (source, value.first, value.second);
+    juce::MemoryBlock stateBlock;
+    source.getStateInformation (stateBlock);
+    BreathEngineProcessor restored;
+    restored.setStateInformation (stateBlock.getData(), (int) stateBlock.getSize());
+    for (const auto& value : values)
+        CHECK (restored.getState().getRawParameterValue (value.first)->load()
+               == Approx (value.second).margin (.011f));
+}
+
+TEST_CASE ("Dense extreme breath performances remain stable at production rates")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    for (double sampleRate : {44100.0,48000.0,96000.0})
+    {
+        BreathEngineProcessor processor;
+        for (auto id : {"breath","embouchure","reed","bore","bell","turbulence","overblow",
+                        "growl","vibratoDepth","keyNoise","body","room","width"})
+            setParameter (processor, id, 1.0f);
+        setParameter (processor, "output", 6.0f);
+        processor.prepareToPlay (sampleRate, 257);
+        std::vector<Event> events;
+        for (int note = 24; note < 108; ++note)
+        {
+            events.push_back ({(note-24)*6,juce::MidiMessage::noteOn(1,note,1.0f)});
+            events.push_back ({(int)(sampleRate*.48)+(note-24)*4,juce::MidiMessage::noteOff(1,note)});
+        }
+        const auto result = render (processor, (int) sampleRate, 257, events);
+        INFO (sampleRate);
+        CHECK (result.finite);
+        CHECK (result.peak <= 1.0001f);
+        CHECK (result.energy > 1.0e-7);
+    }
+}
+
+TEST_CASE ("Changing Instrument Model by hand keeps the loudness")
+{
+    // Brass used to play about 24 dB and Hybrid about 11 dB above the flute
+    // and sax for the same settings, so brass programs needed Output near
+    // -23 dB and a hand switch from any other model jumped by 20 dB or more.
+    juce::ScopedJuceInitialiser_GUI initialise;
+    {
+        std::array<float, 5> atDefaults {};
+        for (int model = 0; model < 5; ++model) atDefaults[(size_t) model] = auditionLevel (-1, model);
+        const auto [quietest, loudest] = std::minmax_element (atDefaults.begin(), atDefaults.end());
+        INFO ("defaults: flute " << atDefaults[0] << ", clarinet " << atDefaults[1] << ", sax "
+              << atDefaults[2] << ", brass " << atDefaults[3] << ", hybrid " << atDefaults[4] << " dBFS RMS");
+        CHECK (*loudest - *quietest <= 3.0f);
+    }
+
+    // Each model's level against the flute still depends on the settings, so
+    // across the whole bank it is the typical offset that has to vanish.
+    BreathEngineProcessor names;
+    std::vector<float> brass, hybrid;
+    for (int program = 0; program < names.getNumPrograms(); ++program)
+    {
+        const float flute = auditionLevel (program, 0);
+        const float sax = auditionLevel (program, 2) - flute;
+        INFO (names.getProgramName (program) << ": sax " << sax << " dB from flute");
+        CHECK (std::abs (sax) <= 1.5f);
+        brass.push_back (auditionLevel (program, 3) - flute);
+        hybrid.push_back (auditionLevel (program, 4) - flute);
+    }
+    INFO ("median offset from flute: brass " << median (brass) << " dB, hybrid " << median (hybrid) << " dB");
+    CHECK (std::abs (median (brass)) <= 1.0f);
+    CHECK (std::abs (median (hybrid)) <= 1.0f);
+}
+
+TEST_CASE ("Every Breath Engine program keeps its calibrated loudness")
+{
+    // Measured before each model's fixed level moved into the DSP. Programs
+    // took the inverse into their Output, so none may move.
+    static constexpr std::array<float, 32> before {{
+        -26.54f, -26.53f, -26.50f, -26.54f, -26.48f, -26.51f, -26.51f, -26.50f,
+        -26.45f, -26.52f, -26.55f, -26.47f, -26.47f, -26.48f, -26.47f, -26.54f,
+        -26.46f, -26.77f, -26.47f, -26.51f, -26.49f, -26.49f, -26.54f, -26.52f,
+        -26.54f, -26.48f, -26.53f, -26.53f, -26.55f, -26.49f, -26.46f, -26.47f
+    }};
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor names;
+    REQUIRE (names.getNumPrograms() == (int) before.size());
+    for (int program = 0; program < names.getNumPrograms(); ++program)
+    {
+        INFO (names.getProgramName (program));
+        CHECK (auditionLevel (program) == Approx (before[(size_t) program]).margin (.5f));
+    }
+}
+
+TEST_CASE ("A Breath Engine project saved before the model levels keeps its loudness")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    // The state an older build saved: same parameters, Output carrying the
+    // model's surplus, and no marker.
+    auto oldState = [] (int program, float output, float model = -1.0f)
+    {
+        BreathEngineProcessor source;
+        source.setCurrentProgram (program);
+        juce::MemoryBlock block;
+        source.getStateInformation (block);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), (int) block.getSize());
+        REQUIRE (xml != nullptr);
+        xml->removeAttribute ("breathModelLevels");
+        xml->getChildByAttribute ("id", "output")->setAttribute ("value", output);
+        if (model >= 0.0f) xml->getChildByAttribute ("id", "model")->setAttribute ("value", model);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        return old;
+    };
+    auto restoredOutput = [] (const juce::MemoryBlock& state)
+    {
+        BreathEngineProcessor processor;
+        processor.setStateInformation (state.getData(), (int) state.getSize());
+        return processor.getState().getRawParameterValue ("output")->load();
+    };
+
+    // "Soft Flugel" as saved by the old bank (-23.8 dB) restores to the new
+    // program value and sounds the same as the program does now.
+    const auto flugel = oldState (18, -23.8f);
+    CHECK (restoredOutput (flugel) == Approx (0.4f).margin (.01f));
+    BreathEngineProcessor restored;
+    restored.setStateInformation (flugel.getData(), (int) flugel.getSize());
+    restored.prepareToPlay (rate, 128);
+    const auto restoredRender = render (restored, 5 * (int) rate, 128, auditionPhrase());
+    CHECK ((float) (10.0 * std::log10 (restoredRender.energy / (2.0 * 5 * rate)))
+           == Approx (auditionLevel (18)).margin (.05f));
+
+    // Hybrid moves by its own level; flute, clarinet and sax do not move.
+    CHECK (restoredOutput (oldState (24, -10.8f)) == Approx (0.0f).margin (.01f));
+    CHECK (restoredOutput (oldState (0, -0.7f)) == Approx (-0.7f).margin (.01f));
+    CHECK (restoredOutput (oldState (10, -22.2f)) == Approx (-22.2f).margin (.01f));
+    CHECK (restoredOutput (oldState (17, 6.0f)) == Approx (6.0f).margin (.01f));
+    // A brass project left far above the reference can only reach +6 dB.
+    CHECK (restoredOutput (oldState (0, -5.5f, 3.0f)) == Approx (6.0f).margin (.01f));
+
+    // A state saved by this build restores as saved.
+    BreathEngineProcessor current;
+    current.setCurrentProgram (18);
+    juce::MemoryBlock saved;
+    current.getStateInformation (saved);
+    CHECK (restoredOutput (saved) == Approx (0.4f).margin (.01f));
+}
+
+#include "PluginPanicChecks.h"
+TEST_CASE ("BreathEngine hard panic is sample accurate and a later note can restart", "[panic]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor processor;
+    checkHardMidiPanic (processor);
+}

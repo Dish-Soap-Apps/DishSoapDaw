@@ -1,0 +1,734 @@
+{
+  "schemaVersion": 1,
+  "platform": "Linux",
+  "capture": "Xvfb top-level window client area, no window manager",
+  "captures": [
+    {
+      "name": "Breath Engine",
+      "application": "build-linux/src/plugins/DishSoapBreathEngine_artefacts/Release/Standalone/Breath Engine",
+      "image": "breath-engine.png",
+      "windowPoints": {
+        "width": 1182,
+        "height": 788
+      },
+      "sha256": "a021c7cbf8f709f292726bebf89137dd0d76fd6929c335a4650481a2be74a182"
+    },
+    {
+      "name": "Cabinet of Things",
+      "application": "build-linux/src/plugins/DishSoapCabinetOfThings_artefacts/Release/Standalone/Cabinet of Things",
+      "image": "cabinet-of-things.png",
+      "windowPoints": {
+        "width": 1182,
+        "height": 788
+      },
+      "sha256": "b685243493644022c64e176e416d5ce8a413fd5ed7b3f3f4181b7be5c77b02f9"
+    },
+    {
+      "name": "Dish Soap Amp",
+      "application": "build-linux/src/plugins/DishSoapAmp_artefacts/Release/Standalone/Dish Soap Amp",
+      "image": "dish-soap-amp.png",
+      "windowPoints": {
+        "width": 1188,
+        "height": 920
+      },
+      "sha256": "09053030be5bc1cebd605ca288bc6b8b2ecfa2050f573e354ee9ad59430df81f"
+    },
+    {
+      "name": "Dish Soap Arp",
+      "application": "build-linux/src/plugins/DishSoapArp_artefacts/Release/Standalone/Dish Soap Arp",
+      "image": "dish-soap-arp.png",
+      "windowPoints": {
+        "width": 1018,
+        "height": 592
+      },
+      "sha256": "13c7027c3e7dbde4bf3f5bf999dc1c3f26e37a37333c53cf75ec360b002db8b4"
+    },
+    {
+      "name": "Dish Soap Audio",
+      "application": "build-linux/src/audio/DishSoapAudio_artefacts/Release/Dish Soap Audio",
+      "image": "dish-soap-audio.png",
+      "windowPoints": {
+        "width": 1100,
+        "height": 620
+      },
+      "sha256": "8bc2db04b4c350b5f6e3759cddc9501c6f7bd39e94b1bfeed5336f3d714428c9"
+    },
+    {
+      "name": "Dish Soap Audio \u2014 Batch",
+      "application": "build-linux/src/audio/DishSoapAudio_artefacts/Release/Dish Soap Audio",
+      "image": "dish-soap-audio-batch.png",
+      "windowPoints": {
+        "width": 848,
+        "height": 624
+      },
+      "sha256": "199ace0a3dd201e582ce2498c698d6da60c6454d4ffae06dba0457e6208bf4c3"
+    },
+    {
+      "name": "Dish Soap Audio \u2014 Spectral",
+      "application": "build-linux/src/audio/DishSoapAudio_artefacts/Release/Dish Soap Audio",
+      "image": "dish-soap-audio-spectral.png",
+      "windowPoints": {
+        "width": 1100,
+        "height": 620
+      },
+      "sha256": "77abf821763b51e9eda8b7f67fc59b815f3233e2f800f561b8be32074cf6ce26"
+    },
+    {
+      "name": "Dish Soap Bass",
+      "application": "build-linux/src/plugins/DishSoapBass_artefacts/Release/Standalone/Dish Soap Bass",
+      "image": "dish-soap-bass.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 748
+      },
+      "sha256": "d95299422841b05578450a0b698aa4bd398fd76592ca852fcf7d430b30cbd050"
+    },
+    {
+      "name": "Dish Soap Beats",
+      "application": "build-linux/src/plugins/DishSoapBeats_artefacts/Release/Standalone/Dish Soap Beats",
+      "image": "dish-soap-beats.png",
+      "windowPoints": {
+        "width": 962,
+        "height": 828
+      },
+      "sha256": "da461e802208cf1c12dbe6d658ba467d0b0837373d243d9a42d2c305f3af97ef"
+    },
+    {
+      "name": "Dish Soap BitCrush",
+      "application": "build-linux/src/plugins/DishSoapBitCrush_artefacts/Release/Standalone/Dish Soap BitCrush",
+      "image": "dish-soap-bitcrush.png",
+      "windowPoints": {
+        "width": 724,
+        "height": 324
+      },
+      "sha256": "e2b96582d2eb79a21fd50a51e999dc1e6cbab826092d7122c6fb698a93576aa5"
+    },
+    {
+      "name": "Dish Soap Chord",
+      "application": "build-linux/src/plugins/DishSoapChord_artefacts/Release/Standalone/Dish Soap Chord",
+      "image": "dish-soap-chord.png",
+      "windowPoints": {
+        "width": 762,
+        "height": 478
+      },
+      "sha256": "fb201c183af4a46960330985dc86bde587e05579856ccb88f9cc22e85d734adf"
+    },
+    {
+      "name": "Dish Soap Chorus",
+      "application": "build-linux/src/plugins/DishSoapChorus_artefacts/Release/Standalone/Dish Soap Chorus",
+      "image": "dish-soap-chorus.png",
+      "windowPoints": {
+        "width": 742,
+        "height": 368
+      },
+      "sha256": "5738b8b4ee59f1d336a835fefd36f8ac5c5589cf93b6e0dbc6d516c1b5ed851b",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Circuit",
+      "application": "build-linux/src/plugins/DishSoapCircuit_artefacts/Release/Standalone/Dish Soap Circuit",
+      "image": "dish-soap-circuit.png",
+      "windowPoints": {
+        "width": 1102,
+        "height": 834
+      },
+      "sha256": "a298135a9f0c36a247a6c54e62611b2d7cc30dfd6de707d93a915f4fc974854a"
+    },
+    {
+      "name": "Dish Soap Compressor",
+      "application": "build-linux/src/plugins/DishSoapCompressor_artefacts/Release/Standalone/Dish Soap Compressor",
+      "image": "dish-soap-compressor.png",
+      "windowPoints": {
+        "width": 914,
+        "height": 414
+      },
+      "sha256": "260adbda0263444df39d0538408cad242eaaa40f5af70d7c8f31a45d32b5759c"
+    },
+    {
+      "name": "Dish Soap Convolution",
+      "application": "build-linux/src/plugins/DishSoapConvo_artefacts/Release/Standalone/Dish Soap Convolution",
+      "image": "dish-soap-convolution.png",
+      "windowPoints": {
+        "width": 662,
+        "height": 398
+      },
+      "sha256": "b34305912d53bf4f5ddee26762b2ecde6445dc3e8e7b1d86fbae4b6b3027ff3c"
+    },
+    {
+      "name": "Dish Soap De-esser",
+      "application": "build-linux/src/plugins/DishSoapDeEsser_artefacts/Release/Standalone/Dish Soap De-esser",
+      "image": "dish-soap-de-esser.png",
+      "windowPoints": {
+        "width": 764,
+        "height": 452
+      },
+      "sha256": "8310776411aacaf2e64cb772fe87d5cbf642673f3a9d7b4d1ae83918610d3e76"
+    },
+    {
+      "name": "Dish Soap Delay",
+      "application": "build-linux/src/plugins/DishSoapDelay_artefacts/Release/Standalone/Dish Soap Delay",
+      "image": "dish-soap-delay.png",
+      "windowPoints": {
+        "width": 670,
+        "height": 330
+      },
+      "sha256": "f3f6b44fa68d36c9ccfe04d32912f47d0d7d5f39bebdc2c2ec43ea3a40c19b29"
+    },
+    {
+      "name": "Dish Soap Distortion",
+      "application": "build-linux/src/plugins/DishSoapDistortion_artefacts/Release/Standalone/Dish Soap Distortion",
+      "image": "dish-soap-distortion.png",
+      "windowPoints": {
+        "width": 642,
+        "height": 398
+      },
+      "sha256": "11af496cc24572471fc3cac89de326187e29702a66b8af38d018c2d2318a09f3"
+    },
+    {
+      "name": "Dish Soap Drone Machine",
+      "application": "build-linux/src/plugins/DishSoapDroneMachine_artefacts/Release/Standalone/Dish Soap Drone Machine",
+      "image": "dish-soap-drone-machine.png",
+      "windowPoints": {
+        "width": 1222,
+        "height": 862
+      },
+      "sha256": "40d69c4ceef22d70ff2b435682fd621839cb2ef88da7597ae10e6af66f3b09e1",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap DrumMachine",
+      "application": "build-linux/src/plugins/DishSoapDrums_artefacts/Release/Standalone/Dish Soap DrumMachine",
+      "image": "dish-soap-drummachine.png",
+      "windowPoints": {
+        "width": 982,
+        "height": 872
+      },
+      "sha256": "44d3c8147d66ed8337cc6240d473baadd8b86cfd10ebcdf6c5c15638a952b8bc"
+    },
+    {
+      "name": "Dish Soap DrumSynth",
+      "application": "build-linux/src/plugins/DishSoapDrumSynth_artefacts/Release/Standalone/Dish Soap DrumSynth",
+      "image": "dish-soap-drumsynth.png",
+      "windowPoints": {
+        "width": 942,
+        "height": 510
+      },
+      "sha256": "46084c09d268110f0d7fac06894113d58f22ea2463b8c6b9d163460cc297e59c"
+    },
+    {
+      "name": "Dish Soap Duck",
+      "application": "build-linux/src/plugins/DishSoapDuck_artefacts/Release/Standalone/Dish Soap Duck",
+      "image": "dish-soap-duck.png",
+      "windowPoints": {
+        "width": 1088,
+        "height": 764
+      },
+      "sha256": "2804a17f294fbf96a891789e356947e72cfda406db57b9943d63f784e4f88668"
+    },
+    {
+      "name": "Dish Soap EQ",
+      "application": "build-linux/src/plugins/DishSoapEQ_artefacts/Release/Standalone/Dish Soap EQ",
+      "image": "dish-soap-eq.png",
+      "windowPoints": {
+        "width": 722,
+        "height": 562
+      },
+      "sha256": "949a5b3d617e50dacea4e92ce069f34f6b905b92d1a35cecbcfbb674cf9fafca"
+    },
+    {
+      "name": "Dish Soap Filter Lab",
+      "application": "build-linux/src/plugins/DishSoapFilterLab_artefacts/Release/Standalone/Dish Soap Filter Lab",
+      "image": "dish-soap-filter-lab.png",
+      "windowPoints": {
+        "width": 1102,
+        "height": 798
+      },
+      "sha256": "5b72e4ae37c717a9a2f264f570eb6615249583fe34f863d0a3464be949b03d5c"
+    },
+    {
+      "name": "Dish Soap Flanger",
+      "application": "build-linux/src/plugins/DishSoapFlanger_artefacts/Release/Standalone/Dish Soap Flanger",
+      "image": "dish-soap-flanger.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 778
+      },
+      "sha256": "1d40d76790582ccbd36b086bd9f12e786d7fc11a2d750bc158ea6d2602b3cf96",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Gate",
+      "application": "build-linux/src/plugins/DishSoapGate_artefacts/Release/Standalone/Dish Soap Gate",
+      "image": "dish-soap-gate.png",
+      "windowPoints": {
+        "width": 782,
+        "height": 398
+      },
+      "sha256": "4ef0ab4e4762eadfe9d06be7431200c5842ea0cdd9531f6d50bc3a7f9934dde1"
+    },
+    {
+      "name": "Dish Soap Glitch",
+      "application": "build-linux/src/plugins/DishSoapGlitch_artefacts/Release/Standalone/Dish Soap Glitch",
+      "image": "dish-soap-glitch.png",
+      "windowPoints": {
+        "width": 1082,
+        "height": 744
+      },
+      "sha256": "e1f68765211a18e445d6ce68fa09eb01ec2f48efed65a39c4efb401850f8b185",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Granulator",
+      "application": "build-linux/src/plugins/DishSoapGranulator_artefacts/Release/Standalone/Dish Soap Granulator",
+      "image": "dish-soap-granulator.png",
+      "windowPoints": {
+        "width": 1002,
+        "height": 738
+      },
+      "sha256": "b5fd419b04d8aa46875e85dab349e49e910fed8b026ceb2561f13c018098e5c0"
+    },
+    {
+      "name": "Dish Soap Guitar",
+      "application": "build-linux/src/plugins/DishSoapGuitar_artefacts/Release/Standalone/Dish Soap Guitar",
+      "image": "dish-soap-guitar.png",
+      "windowPoints": {
+        "width": 982,
+        "height": 640
+      },
+      "sha256": "8c669515ed16ae1a0e9c0ff064bf2a6129f2c53bdb08fafb37a2e03ed901e860"
+    },
+    {
+      "name": "Dish Soap Harmonizer",
+      "application": "build-linux/src/plugins/DishSoapHarmonizer_artefacts/Release/Standalone/Dish Soap Harmonizer",
+      "image": "dish-soap-harmonizer.png",
+      "windowPoints": {
+        "width": 982,
+        "height": 648
+      },
+      "sha256": "be93a5bbe347a2d4070524f0ae7b9f97c8d8eb65888238179a0cf14263623a2c"
+    },
+    {
+      "name": "Dish Soap Humanize",
+      "application": "build-linux/src/plugins/DishSoapHumanize_artefacts/Release/Standalone/Dish Soap Humanize",
+      "image": "dish-soap-humanize.png",
+      "windowPoints": {
+        "width": 792,
+        "height": 478
+      },
+      "sha256": "d2b413f5f8677a8697cc2d3028a48e2923637d100c162c3c1fe1df86bf72ec3b"
+    },
+    {
+      "name": "Dish Soap Imager",
+      "application": "build-linux/src/plugins/DishSoapImager_artefacts/Release/Standalone/Dish Soap Imager",
+      "image": "dish-soap-imager.png",
+      "windowPoints": {
+        "width": 682,
+        "height": 408
+      },
+      "sha256": "35642ac6a9125a5f3d2a18b5c6375299a520182dc10fa6484e87d24a73492d96"
+    },
+    {
+      "name": "Dish Soap Keys",
+      "application": "build-linux/src/plugins/DishSoapKeys_artefacts/Release/Standalone/Dish Soap Keys",
+      "image": "dish-soap-keys.png",
+      "windowPoints": {
+        "width": 1042,
+        "height": 714
+      },
+      "sha256": "8112bbeebf95d24bcbe4b1b678fdbc329567f1c7408de29261f62ac2d8489231"
+    },
+    {
+      "name": "Dish Soap Keys \u2014 Organ",
+      "application": "build-linux/src/plugins/DishSoapKeys_artefacts/Release/Standalone/Dish Soap Keys",
+      "image": "dish-soap-keys-organ.png",
+      "windowPoints": {
+        "width": 1042,
+        "height": 714
+      },
+      "sha256": "b146e06cd2109651f3f54cca6ab0d86f403cd41e792549ce64b30e93b3c3ef9d",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Limiter",
+      "application": "build-linux/src/plugins/DishSoapLimiter_artefacts/Release/Standalone/Dish Soap Limiter",
+      "image": "dish-soap-limiter.png",
+      "windowPoints": {
+        "width": 642,
+        "height": 412
+      },
+      "sha256": "35d996e10bd51778b4df899754a29cb409232c819ff9ad99572804c098a9c1a3"
+    },
+    {
+      "name": "Dish Soap Looper",
+      "application": "build-linux/src/plugins/DishSoapLooper_artefacts/Release/Standalone/Dish Soap Looper",
+      "image": "dish-soap-looper.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 778
+      },
+      "sha256": "a71dfd9a34b8054372fa80f115e69a1f1db1721369658b289e26d5cf5fa0704e"
+    },
+    {
+      "name": "Dish Soap Multiband",
+      "application": "build-linux/src/plugins/DishSoapMulti_artefacts/Release/Standalone/Dish Soap Multiband",
+      "image": "dish-soap-multiband.png",
+      "windowPoints": {
+        "width": 762,
+        "height": 526
+      },
+      "sha256": "08487f237c9898e1b1d40bc5f5053183556e4fc2c000c2f62a6c477607cda780"
+    },
+    {
+      "name": "Dish Soap Note Filter",
+      "application": "build-linux/src/plugins/DishSoapNoteFilter_artefacts/Release/Standalone/Dish Soap Note Filter",
+      "image": "dish-soap-note-filter.png",
+      "windowPoints": {
+        "width": 862,
+        "height": 538
+      },
+      "sha256": "94f57913eeb2a6ddfd14d6c1b39f832b271069e5f02f75dcf91b9720b0366a74"
+    },
+    {
+      "name": "Dish Soap Organ",
+      "application": "build-linux/src/plugins/DishSoapOrgan_artefacts/Release/Standalone/Dish Soap Organ",
+      "image": "dish-soap-organ.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 740
+      },
+      "sha256": "6e48d88ec5e2f72d30cbbd2645339b8a4de31c585d40ddf1e93ba63d82f57d38",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Phaser",
+      "application": "build-linux/src/plugins/DishSoapPhaser_artefacts/Release/Standalone/Dish Soap Phaser",
+      "image": "dish-soap-phaser.png",
+      "windowPoints": {
+        "width": 742,
+        "height": 324
+      },
+      "sha256": "55a9fa4a7ebd6aabf18ab06a67c47fe87ab4506dabb83c9685709b3cc2e0f9f0",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Ping-Pong",
+      "application": "build-linux/src/plugins/DishSoapPingPong_artefacts/Release/Standalone/Dish Soap Ping-Pong",
+      "image": "dish-soap-ping-pong.png",
+      "windowPoints": {
+        "width": 704,
+        "height": 382
+      },
+      "sha256": "29b944ab432ec40133abc9f19f061d061e5ca33b494617fb5e63bf0894901f59"
+    },
+    {
+      "name": "Dish Soap Radio",
+      "application": "build-linux/src/plugins/DishSoapRadio_artefacts/Release/Standalone/Dish Soap Radio",
+      "image": "dish-soap-radio.png",
+      "windowPoints": {
+        "width": 882,
+        "height": 526
+      },
+      "sha256": "4b607c878714d2da66918170d042c75058fc2bf6cc18d49cc6ec404c15383eb6"
+    },
+    {
+      "name": "Dish Soap Resonator",
+      "application": "build-linux/src/plugins/DishSoapResonator_artefacts/Release/Standalone/Dish Soap Resonator",
+      "image": "dish-soap-resonator.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 778
+      },
+      "sha256": "c4eed18917b0c7a0518a9e30b00c1fb1dea4416537eeb8b3e0ebb4a3f1852ba5",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Reverb",
+      "application": "build-linux/src/plugins/DishSoapReverb_artefacts/Release/Standalone/Dish Soap Reverb",
+      "image": "dish-soap-reverb.png",
+      "windowPoints": {
+        "width": 722,
+        "height": 428
+      },
+      "sha256": "ccc9bc1fd1bffdead8d5b2a631c2fdffc649974b713aedf70ee58659dd0446d1"
+    },
+    {
+      "name": "Dish Soap Ring Mod",
+      "application": "build-linux/src/plugins/DishSoapRingMod_artefacts/Release/Standalone/Dish Soap Ring Mod",
+      "image": "dish-soap-ring-mod.png",
+      "windowPoints": {
+        "width": 682,
+        "height": 388
+      },
+      "sha256": "5993d55d8b5906b33bd4129dfe1217fd61c745bbb555ea072d910444d266ffc1",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Rotary",
+      "application": "build-linux/src/plugins/DishSoapRotary_artefacts/Release/Standalone/Dish Soap Rotary",
+      "image": "dish-soap-rotary.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 778
+      },
+      "sha256": "8f98ba89cb7cd0b6e21ffa3d5cf00ac0fa0ae8c77fc0721f59f8b04e4db7df70",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Sampler",
+      "application": "build-linux/src/plugins/DishSoapSampler_artefacts/Release/Standalone/Dish Soap Sampler",
+      "image": "dish-soap-sampler.png",
+      "windowPoints": {
+        "width": 562,
+        "height": 583
+      },
+      "sha256": "295bd5a4764fd3811339752135bb1a823fd0a839811c926f1455c842fd7bd056"
+    },
+    {
+      "name": "Dish Soap Sampler \u2014 Granular",
+      "application": "build-linux/src/plugins/DishSoapSampler_artefacts/Release/Standalone/Dish Soap Sampler",
+      "image": "dish-soap-sampler-granular.png",
+      "windowPoints": {
+        "width": 942,
+        "height": 841
+      },
+      "sha256": "2d8c062888b9bc0a5c2a1926073aa4104f208206c7c0dd528a6c6ee0f04b4f2b"
+    },
+    {
+      "name": "Dish Soap Spectral Melt",
+      "application": "build-linux/src/plugins/DishSoapSpectralMelt_artefacts/Release/Standalone/Dish Soap Spectral Melt",
+      "image": "dish-soap-spectral-melt.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 778
+      },
+      "sha256": "91f05f537a7c4ee391235869fee6b77796fdf8a682af4dc32611effb9d78f35e"
+    },
+    {
+      "name": "Dish Soap Spectrogram",
+      "application": "build-linux/src/plugins/DishSoapSpectro_artefacts/Release/Standalone/Dish Soap Spectrogram",
+      "image": "dish-soap-spectrogram.png",
+      "windowPoints": {
+        "width": 722,
+        "height": 478
+      },
+      "sha256": "e7ca4d3e2bfa051b7ebaf65b6ab1484ca1b363513f42c3c490c887d816d0acfc"
+    },
+    {
+      "name": "Dish Soap Spring Tank",
+      "application": "build-linux/src/plugins/DishSoapSpringTank_artefacts/Release/Standalone/Dish Soap Spring Tank",
+      "image": "dish-soap-spring-tank.png",
+      "windowPoints": {
+        "width": 1122,
+        "height": 778
+      },
+      "sha256": "c5cff098bfe227154d00d41e5f6b044d238774475f7e116964d116c57f9f2d96"
+    },
+    {
+      "name": "Dish Soap SubSynth",
+      "application": "build-linux/src/plugins/DishSoapSubSynth_artefacts/Release/Standalone/Dish Soap SubSynth",
+      "image": "dish-soap-subsynth.png",
+      "windowPoints": {
+        "width": 862,
+        "height": 736
+      },
+      "sha256": "f631618994cbc6caf40fd72edf466821f119a6c579d56e6ef0d20b1ee459e23e",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Tape Delay",
+      "application": "build-linux/src/plugins/DishSoapTapeDelay_artefacts/Release/Standalone/Dish Soap Tape Delay",
+      "image": "dish-soap-tape-delay.png",
+      "windowPoints": {
+        "width": 722,
+        "height": 382
+      },
+      "sha256": "243660c73409fb04c60393e3f867c9d3f744988b6388726df48440c2d6f1d710"
+    },
+    {
+      "name": "Dish Soap Tape Machine",
+      "application": "build-linux/src/plugins/DishSoapTapeMachine_artefacts/Release/Standalone/Dish Soap Tape Machine",
+      "image": "dish-soap-tape-machine.png",
+      "windowPoints": {
+        "width": 1062,
+        "height": 758
+      },
+      "sha256": "6850f27e4655ccdbdbf58aa32120ea4bd6f6fa63f12b86e40175a3fe97003dab",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Transient",
+      "application": "build-linux/src/plugins/DishSoapTransient_artefacts/Release/Standalone/Dish Soap Transient",
+      "image": "dish-soap-transient.png",
+      "windowPoints": {
+        "width": 672,
+        "height": 410
+      },
+      "sha256": "857aac7b405e90bbda482846340483844765f56fc6dfb6239144de6b4d5f9037"
+    },
+    {
+      "name": "Dish Soap Tremolo",
+      "application": "build-linux/src/plugins/DishSoapTremolo_artefacts/Release/Standalone/Dish Soap Tremolo",
+      "image": "dish-soap-tremolo.png",
+      "windowPoints": {
+        "width": 662,
+        "height": 430
+      },
+      "sha256": "abf8b6ac368b8dda0423d33dd3dc2cb83aee4051814c20afc798a263d8685775",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap Vocoder",
+      "application": "build-linux/src/plugins/DishSoapVocoder_artefacts/Release/Standalone/Dish Soap Vocoder",
+      "image": "dish-soap-vocoder.png",
+      "windowPoints": {
+        "width": 922,
+        "height": 598
+      },
+      "sha256": "019b1b8f8b4d24560c1b164dee0aace3cbc98e7221b14e8a49a925e9f59c46c4",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap WaveTable",
+      "application": "build-linux/src/plugins/DishSoapWaveTable_artefacts/Release/Standalone/Dish Soap WaveTable",
+      "image": "dish-soap-wavetable.png",
+      "windowPoints": {
+        "width": 962,
+        "height": 766
+      },
+      "sha256": "5a38c87d02e9a9371909129f0e0cacea1e7ae61a472e40be08d77ab9ea3e3df1",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap \u2014 Arrange",
+      "application": "build-linux/src/app/DishSoapApp_artefacts/Release/Dish Soap",
+      "image": "dish-soap.png",
+      "windowPoints": {
+        "width": 1280,
+        "height": 720
+      },
+      "sha256": "cc82977188a24a6a0ecf1c61a165c1b2d8ea658c62ee53d9f626f0d1ba375901"
+    },
+    {
+      "name": "Dish Soap \u2014 Devices",
+      "application": "build-linux/src/app/DishSoapApp_artefacts/Release/Dish Soap",
+      "image": "dish-soap-devices.png",
+      "windowPoints": {
+        "width": 1280,
+        "height": 720
+      },
+      "sha256": "3011b762663fbeb64aab9db7d0b0437e7134627edd8aca8f2ed34a99d6cc6a08"
+    },
+    {
+      "name": "Dish Soap \u2014 Edit",
+      "application": "build-linux/src/app/DishSoapApp_artefacts/Release/Dish Soap",
+      "image": "dish-soap-edit.png",
+      "windowPoints": {
+        "width": 1280,
+        "height": 720
+      },
+      "sha256": "3c4cb25573e872d2eb2b895143d4d55ec0a6757ae3da0f11166d64dd51c3fad3"
+    },
+    {
+      "name": "Dish Soap \u2014 Mix",
+      "application": "build-linux/src/app/DishSoapApp_artefacts/Release/Dish Soap",
+      "image": "dish-soap-mix.png",
+      "windowPoints": {
+        "width": 1280,
+        "height": 720
+      },
+      "sha256": "2e81293e0e2ad285787d1af5f3d36a4db0cb15960fc22acab52cc7b8b0cd98f8"
+    },
+    {
+      "name": "Dish Soap \u2014 Plugin Browser \u00b7 Effect Destination",
+      "application": "build-linux/src/app/DishSoapApp_artefacts/Release/Dish Soap",
+      "image": "dish-soap-plugin-browser-effect.png",
+      "windowPoints": {
+        "width": 1280,
+        "height": 720
+      },
+      "sha256": "9c5c851b14f87f9729ade8beccba06fe9bed36c3779be38253ca33e4e57a19af",
+      "animated": true
+    },
+    {
+      "name": "Dish Soap \u2014 Plugin Manager",
+      "application": "build-linux/src/app/DishSoapApp_artefacts/Release/Dish Soap",
+      "image": "dish-soap-plugin-manager.png",
+      "windowPoints": {
+        "width": 1280,
+        "height": 720
+      },
+      "sha256": "edff5f53684ace23a3c36d7b96b978cff6417ef6defffa38b2d359f627a78010"
+    },
+    {
+      "name": "Dish Soap \u2014 Time Selection",
+      "application": "build-linux/src/app/DishSoapApp_artefacts/Release/Dish Soap",
+      "image": "dish-soap-time-selection.png",
+      "windowPoints": {
+        "width": 1280,
+        "height": 720
+      },
+      "sha256": "ad0e87b2311fa9827d8acb9bb4d9f58c642288d1bab194cbbb59e42d3ca76e26"
+    },
+    {
+      "name": "Electric Garden",
+      "application": "build-linux/src/plugins/DishSoapElectricGarden_artefacts/Release/Standalone/Electric Garden",
+      "image": "electric-garden.png",
+      "windowPoints": {
+        "width": 1182,
+        "height": 788
+      },
+      "sha256": "80a3409ddc2c30c52a0ee04c8afc7a9446d8e899f99da6d936d83f33a25ec537"
+    },
+    {
+      "name": "Ghost Choir",
+      "application": "build-linux/src/plugins/DishSoapGhostChoir_artefacts/Release/Standalone/Ghost Choir",
+      "image": "ghost-choir.png",
+      "windowPoints": {
+        "width": 1182,
+        "height": 788
+      },
+      "sha256": "7128f88bf7728eb7839995e0ff4f130b4bcfce66c27e3e1ae1a7d8b6a922a435"
+    },
+    {
+      "name": "Operator Arcade",
+      "application": "build-linux/src/plugins/DishSoapOperatorArcade_artefacts/Release/Standalone/Operator Arcade",
+      "image": "operator-arcade.png",
+      "windowPoints": {
+        "width": 1182,
+        "height": 808
+      },
+      "sha256": "f63af13323bb81e326f59e25ea17cf38c97dd3bd4cd358b02ac78a35ecc9b002"
+    },
+    {
+      "name": "Particle Sampler",
+      "application": "build-linux/src/plugins/DishSoapParticleSampler_artefacts/Release/Standalone/Particle Sampler",
+      "image": "particle-sampler.png",
+      "windowPoints": {
+        "width": 1188,
+        "height": 824
+      },
+      "sha256": "791b252e7dd5fb032667f6d4fd4f98d64a076fe3d881ef8dfbe3fce231e1c5b4"
+    },
+    {
+      "name": "Soap Bubbles",
+      "application": "build-linux/src/plugins/SoapBubbles_artefacts/Release/Standalone/Soap Bubbles",
+      "image": "soap-bubbles.png",
+      "windowPoints": {
+        "width": 1182,
+        "height": 778
+      },
+      "sha256": "93dc3bf80cc4c81a5f25dc24b73f53e21c9e54e98ad5aac678e12535144e5017"
+    },
+    {
+      "name": "Wire Choir",
+      "application": "build-linux/src/plugins/DishSoapWireChoir_artefacts/Release/Standalone/Wire Choir",
+      "image": "wire-choir.png",
+      "windowPoints": {
+        "width": 1182,
+        "height": 788
+      },
+      "sha256": "fc50e476e39af4a2647db55db0794ff9834dc80900a0e0ca4f2a148b7aa62fe2"
+    }
+  ],
+  "failures": []
+}

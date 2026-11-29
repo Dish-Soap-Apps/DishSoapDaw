@@ -1,0 +1,45 @@
+FROM ubuntu:22.04@sha256:3b06811b2afd352be909dd088a004166d665dc76d38b13eada33522a9d915c6f
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG CMAKE_VERSION=3.31.12
+ARG CMAKE_SHA256=0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        appstream \
+        binutils \
+        build-essential \
+        ca-certificates \
+        curl \
+        desktop-file-utils \
+        file \
+        git \
+        libasound2-dev \
+        libcurl4-openssl-dev \
+        libfontconfig1-dev \
+        libfreetype6-dev \
+        libfuse2 \
+        libgl1-mesa-dev \
+        libgtk-3-dev \
+        libjack-jackd2-dev \
+        libx11-dev \
+        libxcomposite-dev \
+        libxcursor-dev \
+        libxext-dev \
+        libxinerama-dev \
+        libxrandr-dev \
+        libxrender-dev \
+        ninja-build \
+        patchelf \
+        squashfs-tools \
+        xvfb \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl --fail --location --retry 3 \
+        --output /tmp/cmake.tar.gz \
+        "https://cmake.org/files/v3.31/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" \
+    && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum --check --strict \
+    && mkdir -p /opt/cmake \
+    && tar --extract --gzip --file /tmp/cmake.tar.gz --directory /opt/cmake --strip-components=1 \
+    && rm /tmp/cmake.tar.gz
+
+ENV PATH="/opt/cmake/bin:${PATH}"
