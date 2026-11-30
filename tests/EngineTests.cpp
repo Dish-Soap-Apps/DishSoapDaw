@@ -46,6 +46,10 @@
 #include <string>
 #include <vector>
 #include <thread>
+#if JUCE_LINUX
+ #include <pthread.h>
+ #include <sched.h>
+#endif
 
 using namespace dishsoap;
 using Catch::Approx;
@@ -1176,6 +1180,113 @@ TEST_CASE ("Linux realtime helper: a promoted thread that overruns its budget is
     else
         WARN ("The thread lost its realtime scheduling before using up its budget (a scheduler service reset it)");
     rt::clearBudgetExceeded();
+}
+
+TEST_CASE ("Linux threads: JUCE threads start in a program that runs under SCHED_IDLE", "[engine][threads]")
+{
+    // A desktop scheduler service can put a program under SCHED_IDLE, which
+    // it cannot leave without privileges. JUCE asks for an explicit policy
+    // for every thread, so each one was refused and no timer ever ran (see
+    // cmake/JuceThreadFixes.cmake). Only one thread of this test goes there:
+    // it cannot come back, so it must not be the test runner's own.
+    struct PolicyProbe : juce::Thread
+    {
+        PolicyProbe() : juce::Thread ("policy probe") {}
+        void run() override { policy.store (::sched_getscheduler (0) & ~SCHED_RESET_ON_FORK); }
+        std::atomic<int> policy { -1 };
+    };
+
+    // What the system itself does with a thread that asks for `policy`
+    // outright, as JUCE does: the test also holds where leaving SCHED_IDLE or
+    // realtime scheduling is allowed.
+    const auto systemAllows = [] (int policy, int priority)
+    {
+        pthread_attr_t attributes;
+        pthread_attr_init (&attributes);
+        struct sched_param wanted {};
+        wanted.sched_priority = priority;
+        pthread_attr_setinheritsched (&attributes, PTHREAD_EXPLICIT_SCHED);
+        pthread_attr_setschedpolicy (&attributes, policy);
+        pthread_attr_setschedparam (&attributes, &wanted);
+        pthread_t thread {};
+        const bool created = pthread_create (&thread, &attributes,
+                                             [] (void*) -> void* { return nullptr; }, nullptr) == 0;
+        if (created)
+            pthread_join (thread, nullptr);
+        pthread_attr_destroy (&attributes);
+        return created;
+    };
+
+    struct Outcome
+    {
+        bool idle = false, stayedIdle = false, ordinaryAllowed = false, realtimeAllowed = false;
+        bool ordinaryStarted = false, ordinaryFinished = false;
+        bool realtimeStarted = false, realtimeFinished = false, startedAfterRefusal = false;
+        int ordinaryPolicy = -1, realtimePolicy = -1, policyAfterRefusal = -1;
+    };
+
+    const auto runUnderIdle = [&] (Outcome& outcome)
+    {
+        struct sched_param none {};
+        outcome.idle = ::sched_setscheduler (0, SCHED_IDLE, &none) == 0;
+        if (! outcome.idle)
+            return;
+        outcome.ordinaryAllowed = systemAllows (SCHED_OTHER, 0);
+        outcome.realtimeAllowed = systemAllows (SCHED_RR, 1);
+
+        {
+            PolicyProbe ordinary;
+            outcome.ordinaryStarted  = ordinary.startThread();
+            outcome.ordinaryFinished = ordinary.waitForThreadToExit (10000);
+            outcome.ordinaryPolicy   = ordinary.policy.load();
+        }
+
+        // The render workers' sequence: ask for realtime, and fall back to an
+        // ordinary thread on the same object if that is refused.
+        PolicyProbe realtime;
+        outcome.realtimeStarted  = realtime.startRealtimeThread (juce::Thread::RealtimeOptions().withPriority (0));
+        outcome.realtimeFinished = realtime.waitForThreadToExit (10000);
+        outcome.realtimePolicy   = realtime.policy.load();
+        if (! outcome.realtimeStarted)
+        {
+            outcome.startedAfterRefusal = realtime.startThread (juce::Thread::Priority::high)
+                                       && realtime.waitForThreadToExit (10000);
+            outcome.policyAfterRefusal  = realtime.policy.load();
+        }
+        outcome.stayedIdle = ::sched_getscheduler (0) == SCHED_IDLE;
+    };
+
+    // The same scheduler service may put the parent thread back to ordinary
+    // scheduling part way through, which makes the results mean nothing.
+    Outcome outcome;
+    for (int attempt = 0; attempt < 5 && ! outcome.stayedIdle; ++attempt)
+    {
+        outcome = {};
+        std::thread idleParent ([&] { runUnderIdle (outcome); });
+        idleParent.join();
+        REQUIRE (outcome.idle);
+    }
+    REQUIRE (outcome.stayedIdle);
+    if (outcome.ordinaryAllowed)
+        WARN ("This account may leave SCHED_IDLE, so the refused request was not exercised");
+    const int expected = outcome.ordinaryAllowed ? SCHED_OTHER : SCHED_IDLE;
+
+    CHECK (outcome.ordinaryStarted);
+    CHECK (outcome.ordinaryFinished);
+    CHECK (outcome.ordinaryPolicy == expected);
+
+    // A realtime request is granted or refused, never quietly downgraded: its
+    // callers depend on the refusal.
+    CHECK (outcome.realtimeStarted == outcome.realtimeAllowed);
+    CHECK (outcome.realtimeFinished);
+    if (outcome.realtimeStarted)
+        CHECK (outcome.realtimePolicy == SCHED_RR);
+    else
+    {
+        CHECK (outcome.realtimePolicy == -1);   // the refused thread never ran
+        CHECK (outcome.startedAfterRefusal);
+        CHECK (outcome.policyAfterRefusal == expected);
+    }
 }
 #endif
 

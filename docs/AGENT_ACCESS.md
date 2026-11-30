@@ -1,6 +1,6 @@
 # Agent access (MCP)
 
-**Status:** part of the 0.1.0 beta, off by default. Linux and macOS only for
+**Status:** part of the 0.1.0 alpha, off by default. Linux and macOS only for
 now; Windows is not supported yet.
 
 Agent access lets an AI agent, or any other tool that speaks the

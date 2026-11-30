@@ -11,7 +11,7 @@
 #     dishsoap-mcp                  opt-in agent-access helper (Win/Linux sibling)
 #     Dish Soap Audio(.app|.exe)    the standalone audio editor
 #     VST3/<Product>.vst3           every bundled instrument + effect
-#     LICENSE, README.md, tester guides and bug-report template
+#     LICENSE, README.md, guides and bug-report template
 #
 # Local test builds have no Developer ID signature; identity signing and
 # notarisation are left to a downstream release step. macOS bundles receive a
@@ -224,9 +224,15 @@ set(CPACK_VERBATIM_VARIABLES        ON)
 # Emit a checksum beside each archive for tester handoffs; it is an integrity
 # check, not an identity signature or substitute for release signing.
 set(CPACK_PACKAGE_CHECKSUM          SHA256)
-# One combined-component archive named "DishSoap-<ver>-<os>".
+# One combined-component archive named "DishSoap-<ver>-<os>", with the name
+# people know the system by (CMake calls macOS "Darwin").
+if(APPLE)
+    set(_dishsoap_package_os "macOS")
+else()
+    set(_dishsoap_package_os "${CMAKE_SYSTEM_NAME}")
+endif()
 set(CPACK_PACKAGE_FILE_NAME
-    "DishSoap-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}")
+    "DishSoap-${PROJECT_VERSION}-${_dishsoap_package_os}")
 
 # Package ONLY the "dishsoap" component (one archive, structure preserved) so
 # the FetchContent subprojects' bin/ include/ lib/ install rules stay out.
@@ -234,9 +240,9 @@ set(CPACK_ARCHIVE_COMPONENT_INSTALL ON)
 set(CPACK_COMPONENTS_ALL       dishsoap)
 set(CPACK_COMPONENTS_GROUPING  ALL_COMPONENTS_IN_ONE)
 
-if(APPLE)
-    set(CPACK_GENERATOR "ZIP;DragNDrop")
-elseif(WIN32)
+# macOS has no disk image on purpose. Dragging only the app out of one would
+# leave the VST3 folder behind, and the app finds its own plug-ins there.
+if(APPLE OR WIN32)
     set(CPACK_GENERATOR "ZIP")
 else()
     set(CPACK_GENERATOR "TGZ")

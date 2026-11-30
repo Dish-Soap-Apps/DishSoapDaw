@@ -16,6 +16,7 @@ Describe the user-visible outcome and why this implementation fits the project.
 - [ ] Model edits use the undo system and preserve project compatibility.
 - [ ] UI changes use the shared theme tokens and remain keyboard-accessible.
 - [ ] New files and dependencies are license-compatible with AGPLv3.
+- [ ] `CHANGELOG.md` has an entry for anything a user would notice.
 - [ ] `ROADMAP.md` is updated if this completes or changes a roadmap item.
 
 ## Notes for reviewers

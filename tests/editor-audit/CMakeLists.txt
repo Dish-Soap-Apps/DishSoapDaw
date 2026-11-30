@@ -55,13 +55,17 @@ target_link_libraries(PluginEditorAudit PRIVATE dishsoap_shared dishsoap_stretch
 # thread, processor load, noise and distortion, tuning and aliasing. Its
 # --verify mode is a test: no plug-in may allocate on the audio thread or put
 # out a non-finite sample.
-juce_add_console_app(PluginQualityAudit PRODUCT_NAME "PluginQualityAudit")
-target_sources(PluginQualityAudit PRIVATE PluginQualityAudit.cpp ${_editor_audit_sources})
-target_include_directories(PluginQualityAudit PRIVATE ${CMAKE_SOURCE_DIR}/src/plugins
-    "${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_definitions(PluginQualityAudit PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-target_link_options(PluginQualityAudit PRIVATE -rdynamic)   # names in --trace output
-target_link_libraries(PluginQualityAudit PRIVATE dishsoap_shared dishsoap_stretch
-    juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp PUBLIC
-    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
-add_test(NAME PluginRealtimeSafety COMMAND PluginQualityAudit --verify)
+#
+# Linux only: it counts allocations by standing in for glibc's malloc.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    juce_add_console_app(PluginQualityAudit PRODUCT_NAME "PluginQualityAudit")
+    target_sources(PluginQualityAudit PRIVATE PluginQualityAudit.cpp ${_editor_audit_sources})
+    target_include_directories(PluginQualityAudit PRIVATE ${CMAKE_SOURCE_DIR}/src/plugins
+        "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(PluginQualityAudit PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_options(PluginQualityAudit PRIVATE -rdynamic)   # names in --trace output
+    target_link_libraries(PluginQualityAudit PRIVATE dishsoap_shared dishsoap_stretch
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp PUBLIC
+        juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+    add_test(NAME PluginRealtimeSafety COMMAND PluginQualityAudit --verify)
+endif()

@@ -1,0 +1,8 @@
+# Text files keep LF line endings everywhere, whatever Git is set to on the
+# computer. The build checks exact fingerprints of some of them (the small logo,
+# for one), and Git for Windows would otherwise rewrite them as it checks out.
+* text=auto eol=lf
+
+# Test data is kept byte for byte: its checksums are recorded, and some of the
+# files come from elsewhere with CRLF endings.
+tests/fixtures/** -text

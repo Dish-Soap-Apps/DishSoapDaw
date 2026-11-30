@@ -7,9 +7,7 @@ cmake_path(ABSOLUTE_PATH BUILD_DIR NORMALIZE OUTPUT_VARIABLE _build_dir)
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     set(_archive_pattern "${_build_dir}/DishSoap-*-Linux.tar.gz")
 elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-    # The ZIP has the same payload as the DMG and can be extracted portably by
-    # CMake without mounting a disk image.
-    set(_archive_pattern "${_build_dir}/DishSoap-*-Darwin.zip")
+    set(_archive_pattern "${_build_dir}/DishSoap-*-macOS.zip")
 elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     set(_archive_pattern "${_build_dir}/DishSoap-*-Windows.zip")
 else()

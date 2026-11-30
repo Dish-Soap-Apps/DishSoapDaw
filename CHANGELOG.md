@@ -3,21 +3,37 @@
 This file records notable user-facing changes to Dish Soap DAW. It is a curated
 release history, not a transcript of every development commit.
 
-Dish Soap has not published its first release yet, so the current work is grouped
-under the forthcoming 0.1.0 beta. Future releases will use versioned headings and
-dates, with an **Unreleased** section for work completed after the latest release.
+Every release has its own section here, with its version and date. Work that
+will be in the next release is added as it is finished: to the section marked
+**forthcoming** while there is one, otherwise under **Unreleased**. The first
+release has not been published yet.
 
 ## Unreleased
 
-No post-0.1.0 changes yet.
+Nothing yet. Everything so far is part of 0.1.0.
 
-## 0.1.0 beta — forthcoming
+## 0.1.0 alpha — forthcoming
 
-The first public beta targets Linux. macOS and Windows releases follow after
-Linux playback, project preservation, and packaging have been validated.
+The first public release: an early alpha for Linux, macOS and Windows.
+
+- **The DAW:** record, arrange, edit and mix audio and MIDI, with a timeline,
+  a mixer, piano roll, drum grid and score, audio and vocal pitch editors, and
+  the Dumpster for reusable clips.
+- **59 bundled plug-ins:** 20 instruments, 35 effects and 4 MIDI effects, and
+  support for your own VST3 and CLAP plug-ins (and Audio Units on macOS).
+- **Dish Soap Audio:** a separate editor for single audio files.
+- **What to expect:** Dish Soap has been used on Linux and macOS. The Windows
+  version has not been used yet, and neither real MIDI hardware nor audio input
+  devices have been tested on any system. Please report what you find.
 
 ### Added
 
+These entries cover all the work up to this release. Some compare it with
+earlier test builds, which were never published.
+
+- Downloads for macOS (one for both Apple silicon and Intel Macs) and 64-bit
+  Windows, beside the Linux AppImage and archive. They are not signed, so both
+  systems warn about them; the release notes say how to open them.
 - Audio performance tooltip with the active backend, device, sample rate,
   buffer size, device xruns, graph rendering mode, and plugin isolation
   preference. The CPU readout includes the full device callback load.
@@ -474,6 +490,12 @@ Linux playback, project preservation, and packaging have been validated.
 
 ### Fixed
 
+- Dish Soap and Dish Soap Audio open on Linux when they are started at idle
+  priority (the SCHED_IDLE policy). The system refused the threads they tried
+  to create, so they froze while opening. Some desktops give that priority to
+  build tools and whatever they start (Pop!_OS does). Threads now run at the
+  priority the program was given, in the plug-in helpers and bundled plug-ins
+  too. Requests for realtime audio threads work as before.
 - Ten instruments (Bass, Organ, Soap Bubbles, Electric Garden, Operator
   Arcade, Cabinet of Things, Wire Choir, Breath Engine, Ghost Choir, Drone
   Machine) counted their display samples in a number that only grew. After

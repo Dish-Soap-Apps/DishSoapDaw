@@ -12,10 +12,11 @@ and mixing audio and MIDI, with 59 instruments and effects of its own. Built wit
 C++17 and [JUCE 8](https://juce.com). [AGPLv3](LICENSE).
 
 > [!WARNING]
-> **Early alpha.** Dish Soap has been tested on **Linux** and **macOS**. It has
-> **not been tested on Windows** yet, and it still needs testing with **real MIDI
-> hardware** and **audio input devices** (recording from interfaces and
-> microphones). Expect rough edges and bugs. Work on copies of anything
+> **Early alpha.** Dish Soap has been tested on **Linux** and **macOS**. It is
+> also built for **Windows**, but has **not been tested there** yet. It still
+> needs testing with **real MIDI hardware** and **audio input devices**
+> (recording from interfaces and microphones). Expect rough edges and bugs, and
+> please [tell us about them](#contact-and-feedback). Work on copies of anything
 > important, keep backups, and start with your playback volume low.
 
 ![Arrange view: drums, bass, lead and chord tracks looping in the timeline](docs/images/arrange.png)
@@ -91,7 +92,7 @@ designed to carry over to touch screens, which have not been tested yet.
 **Agent access** (off by default)
 - Lets an AI agent or other MCP tool on your computer read the project, measure
   the mix and make edits you can undo. Saving and exporting still wait for you.
-  See [Agent access](docs/AGENT_ACCESS.md).
+  Linux and macOS only for now. See [Agent access](docs/AGENT_ACCESS.md).
 
 ## Bundled plug-ins
 
@@ -222,30 +223,39 @@ built as VST3 plug-ins, so other hosts that load VST3 can use them too.
 | Note Filter | Filters notes by range, velocity and channel, transposes, and keeps notes in a scale. |
 | Humanize | Reshapes velocity and adds small timing and velocity changes. |
 
-## Try a test build
+## Download
 
-On Linux, the simplest download is the **AppImage**: one file that holds both
-apps and every bundled plug-in. Make it executable and run it:
+Published builds for Linux, macOS and Windows are on
+[GitHub Releases](https://github.com/Dish-Soap-Apps/DishSoapDaw/releases), each
+with notes on what changed. If there isn't one for your system yet, you can
+build Dish Soap from source as described below.
 
-```sh
-chmod +x DishSoap-*-Linux-x86_64.AppImage
-./DishSoap-*-Linux-x86_64.AppImage
-```
+| Your computer | Download |
+| --- | --- |
+| Linux, x86_64 (glibc 2.35 or newer, such as Ubuntu 22.04) | the `.AppImage`, or the Linux `.tar.gz` |
+| macOS 11 or newer, Apple silicon or Intel | the macOS `.zip` |
+| Windows 10 or 11, 64-bit (not tested yet) | the Windows `.zip` |
 
-Add `--dishsoap-audio` to open the **Dish Soap Audio** editor instead. The
-AppImage needs x86_64 Linux with glibc 2.35 or newer (Ubuntu 22.04 or later, or
-a distribution of similar age) and FUSE (`fusermount`, from the `fuse3` package
-on most distributions). Without FUSE, run it with `--appimage-extract` and start
-`squashfs-root/AppRun`, or use the `.tar.gz` package.
+Each download holds both apps and every bundled plug-in. The **AppImage** is a
+single file. Unpack the others into a new folder and **keep everything in it
+together**, because Dish Soap finds its plug-ins in the `VST3` folder beside it.
 
-For the `.tar.gz` package, extract the **entire** archive into a new folder.
-Keep **Dish Soap**, **Dish Soap Audio**, the helper executables, and the
-**VST3** folder together so the DAW can find its bundled plug-ins.
+- **Linux:** make the AppImage executable and run it. Add `--dishsoap-audio` to
+  open Dish Soap Audio instead. It needs FUSE (`fusermount`, from the `fuse3`
+  package on most distributions). Without FUSE, use the `.tar.gz`, or run the
+  AppImage with `--appimage-extract` and start `squashfs-root/AppRun`.
 
-Either way, choose your audio device in Settings and let the plug-in scan
-finish. On macOS, build from source as described below. Check
-[GitHub Releases](https://github.com/Dish-Soap-Apps/DishSoapDaw/releases) for
-published builds.
+  ```sh
+  chmod +x DishSoap-*-Linux-x86_64.AppImage
+  ./DishSoap-*-Linux-x86_64.AppImage
+  ```
+
+- **macOS and Windows:** the downloads are not signed, so your system will warn
+  about them the first time. The steps for opening them are in each release's
+  notes. Windows uses its own audio system; ASIO drivers are not supported yet.
+
+When it first opens, choose your audio device in Settings and let the plug-in
+scan finish.
 
 ## Build from source
 
@@ -306,8 +316,8 @@ cpack --config build/CPackConfig.cmake -C Release -B build/packages
 
 On headless Linux, prefix both smoke commands with `xvfb-run -a`.
 Packages contain both apps, scanner/worker helpers, bundled VST3 plugins, and
-the license and third-party notices. See [RELEASE.md](RELEASE.md) for package verification,
-Linux distribution and release gates, plus future macOS/Windows procedures.
+the license and third-party notices. See [RELEASE.md](RELEASE.md) for how packages are
+checked and how releases are made on all three systems.
 
 ## Repository guide
 

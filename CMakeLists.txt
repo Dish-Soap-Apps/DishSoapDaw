@@ -20,6 +20,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # wrong literals). Clang and GCC already assume UTF-8. Harmless on all three.
 if(MSVC)
     add_compile_options(/utf-8)
+    # <cmath> only defines M_PI when asked. The other compilers always do.
+    add_compile_definitions(_USE_MATH_DEFINES)
+    # Link the C++ runtime in, so a download runs on a PC that has never had
+    # the Visual C++ redistributable installed. Set before any target exists.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 # A single Debug default so `cmake -B build` "just works" for a newcomer.
@@ -50,6 +55,7 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 include(cmake/JuceGuiFixes.cmake)
 include(cmake/JuceAudioFixes.cmake)
+include(cmake/JuceThreadFixes.cmake)
 
 # ── CLAP plugin ABI ─────────────────────────────────────────────────────────
 # Official MIT-licensed C headers. JUCE does not provide a CLAP host, so Dish

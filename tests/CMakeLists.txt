@@ -23,6 +23,14 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/scripts/check_theme_token_alpha.py"
                 "${CMAKE_SOURCE_DIR}/src")
 
+    # A release cannot be made without its changelog section and a roadmap
+    # review. The first checks that rule; the second, that this version has
+    # its section and the roadmap its line.
+    add_test(NAME ReleaseNotesTests
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/ReleaseNotesTests.py")
+    add_test(NAME ReleaseNotesInPlace
+        COMMAND "${Python3_EXECUTABLE}" -I -X utf8 "${CMAKE_SOURCE_DIR}/scripts/release_notes.py" --check)
+
     # Each committed visual baseline set stays whole: every PNG its manifest
     # lists is there with the recorded digest and size, and nothing else is.
     foreach(platform macos linux)
@@ -1797,7 +1805,6 @@ add_custom_target(DishSoapPluginBankAudit
 
 add_custom_target(DishSoapTests)
 add_dependencies(DishSoapTests
-    PluginQualityAudit
     DevicesPanelTests
     ModelTests
     AgentAccessTests
@@ -1816,6 +1823,7 @@ add_dependencies(DishSoapTests
     ClapFormatTests
     PluginSandboxTransportTests
     DesktopWindowTests
+    SliceToSamplesTests
     ClapCompatibilitySmoke
     SamplerProcessorTests
     DrumMachineProcessorTests
@@ -1850,6 +1858,9 @@ add_dependencies(DishSoapTests
     GhostChoirProcessorTests
     ParticleSamplerProcessorTests
     InstrumentLevelAudit)
+if(TARGET PluginQualityAudit)   # Linux only (tests/editor-audit)
+    add_dependencies(DishSoapTests PluginQualityAudit)
+endif()
 
 # Human listening gate rendered through the production processor and factory
 # programs (the earlier prototype render remains useful feasibility evidence).
