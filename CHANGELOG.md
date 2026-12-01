@@ -498,8 +498,11 @@ earlier test builds, which were never published.
   tone, the clarinet has odd harmonics, and the sax has all of them and gets
   brighter the harder it is blown. Their programs are matched in loudness
   again, Brightness now darkens their breath noise along with the tone, and
-  Brass and Hybrid have not changed. Projects that use the flute, clarinet or
-  sax will sound different, and some will need their level set again.
+  Embouchure works on the clarinet and sax too. The Brass and Hybrid programs
+  sound as they did. Projects that use the flute, clarinet or sax will sound
+  different, and some will need their level set again. A new Breath Engine
+  starts with Output at 5.1 dB (it was -5.5), which keeps its peak in line with
+  the other instruments. Saved projects keep their own Output.
 - The Vocoder and Resonator follow the notes on their MIDI track. A plug-in
   before them emptied the notes on their way through the chain, so after any
   VST3 instrument the Vocoder stayed on its Drone Note and the Resonator on its
