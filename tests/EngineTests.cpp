@@ -1793,6 +1793,8 @@ namespace
                     juce::FloatVectorOperations::fill (
                         buffer.getWritePointer (channel), outputLevel,
                         buffer.getNumSamples());
+            if (clearsMidi)
+                midi.clear();
         }
         bool acceptsMidi() const override { return midiInput; }
         bool producesMidi() const override { return false; }
@@ -1825,6 +1827,9 @@ namespace
         int lastNoteChannel = 0;
         int lastExpressionChannel = 0;
         float outputLevel = 0.0f;
+        // JUCE empties the buffer after every hosted VST3 (it then holds only
+        // the plug-in's own MIDI output), and most bundled instruments clear it.
+        bool clearsMidi = false;
 
     private:
         bool midiInput = false;
@@ -2628,6 +2633,65 @@ TEST_CASE ("MIDI-aware audio inserts receive the post-instrument note stream",
 
     CHECK (instrument->sawNoteOn);
     CHECK (insert->sawNoteOn);
+}
+
+TEST_CASE ("Audio inserts still receive the notes after plug-ins that empty the MIDI buffer",
+           "[engine][plugins][midi]")
+{
+    // The Vocoder stayed on its Drone Note under every hosted instrument: the
+    // engine passed one buffer down the chain and the instrument emptied it.
+    auto state = std::make_unique<EngineState>();
+    TrackVoice track;
+    track.isMidi = true;
+    track.audible = true;
+    track.outputIndex = -1;
+    track.notes.push_back ({ 0.0, (double) kBlock / kRate, 60, 0.8f });
+    track.notes.push_back ({ 0.0, (double) kBlock / kRate, 67, 0.6f });
+
+    std::vector<std::shared_ptr<MidiCaptureProcessor>> chain;
+    const auto add = [&] (PluginStage stage, bool acceptsMidi)
+    {
+        auto processor = std::make_shared<MidiCaptureProcessor> (acceptsMidi);
+        processor->clearsMidi = true;
+        PluginSlot slot;
+        slot.instance = processor;
+        slot.stage = stage;
+        track.plugins.push_back (std::move (slot));
+        chain.push_back (std::move (processor));
+    };
+    add (PluginStage::instrument, true);
+    add (PluginStage::audiofx, true);    // such as the Vocoder
+    add (PluginStage::audiofx, false);   // an ordinary effect hears no notes
+    add (PluginStage::audiofx, true);    // such as the Resonator, after another MIDI insert
+
+    state->tracks.push_back (std::move (track));
+    state->renderOrder = { 0 };
+
+    PlaybackEngine engine;
+    engine.prepare (kRate, kBlock);
+    engine.setState (std::move (state));
+    engine.play();
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.process (block);
+
+    for (const size_t index : { (size_t) 0, (size_t) 1, (size_t) 3 })
+    {
+        CAPTURE (index);
+        CHECK (chain[index]->noteOnCount == 2);
+        CHECK (chain[index]->noteOnOffset == 0);
+    }
+    CHECK (chain[2]->noteOnCount == 0);
+
+    // The releases arrive too, so no carrier note is left hanging.
+    for (int i = 0; i < 3; ++i)
+        engine.process (block);
+    for (const size_t index : { (size_t) 0, (size_t) 1, (size_t) 3 })
+    {
+        CAPTURE (index);
+        CHECK (chain[index]->sawNoteOff);
+        CHECK (chain[index]->noteOnCount == 2);
+    }
+    CHECK_FALSE (chain[2]->sawNoteOff);
 }
 
 TEST_CASE ("Rapid keyboard chord changes reach the instrument in order without dropped releases",

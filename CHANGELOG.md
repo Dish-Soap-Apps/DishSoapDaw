@@ -490,6 +490,10 @@ earlier test builds, which were never published.
 
 ### Fixed
 
+- The Vocoder and Resonator follow the notes on their MIDI track. A plug-in
+  before them emptied the notes on their way through the chain, so after any
+  VST3 instrument the Vocoder stayed on its Drone Note and the Resonator on its
+  Idle Harmony. Projects with either one on a MIDI track can sound different.
 - Dish Soap and Dish Soap Audio open on Linux when they are started at idle
   priority (the SCHED_IDLE policy). The system refused the threads they tried
   to create, so they froze while opening. Some desktops give that priority to

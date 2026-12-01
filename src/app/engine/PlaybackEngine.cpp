@@ -302,6 +302,7 @@ namespace dishsoap
                                        false, false, true);
             scratch.midi.ensureSize (4096);
             scratch.release.ensureSize (4096);
+            scratch.plugin.ensureSize (4096);
         }
         for (auto& held : instrumentHeld)
             held.clear();
@@ -1631,6 +1632,18 @@ namespace dishsoap
                         offlinePluginFailure.store (true, std::memory_order_release);
                 };
 
+                // A plug-in may empty or replace the buffer it is given: JUCE
+                // does so after every hosted VST3, and most bundled instruments
+                // clear theirs. Only a MIDI effect's result belongs to the rest
+                // of the chain, so instruments and audio inserts get a copy.
+                const auto copyOfNodeMidi = [&]() -> juce::MidiBuffer&
+                {
+                    auto& copy = scratch.plugin;
+                    copy.clear();
+                    copy.addEvents (nodeMidi, 0, -1, 0);
+                    return copy;
+                };
+
                 switch (slot.stage)
                 {
                     case PluginStage::midifx:
@@ -1650,7 +1663,12 @@ namespace dishsoap
                         }
                         heldByInstrument.observe (nodeMidi);
 
-                        if (! slot.outputRoutes.empty() && slot.pluginBufferChannels > 2)
+                        // Keep the post-MIDI-FX note stream available to any
+                        // later audio insert that explicitly consumes MIDI
+                        // (for example the vocoder's internal carrier). Plain
+                        // audio effects still receive an empty buffer below.
+                        if (auto& instrumentMidi = copyOfNodeMidi();
+                            ! slot.outputRoutes.empty() && slot.pluginBufferChannels > 2)
                         {
                             const int channels = juce::jlimit (
                                 2, maxPluginBusChannels, slot.pluginBufferChannels);
@@ -1660,7 +1678,7 @@ namespace dishsoap
 
                             juce::AudioBuffer<float> pluginView (
                                 nodePluginBus.getArrayOfWritePointers(), channels, numSamples);
-                            processSlot (pluginView, nodeMidi);
+                            processSlot (pluginView, instrumentMidi);
                             for (int ch = 0; ch < 2; ++ch)
                                 buf.copyFrom (ch, 0, nodePluginBus, ch, 0, numSamples);
 
@@ -1670,19 +1688,15 @@ namespace dishsoap
                         }
                         else
                         {
-                            processSlot (view, nodeMidi);
+                            processSlot (view, instrumentMidi);
                         }
-                        // Keep the post-MIDI-FX note stream available to any
-                        // later audio insert that explicitly consumes MIDI
-                        // (for example the vocoder's internal carrier). Plain
-                        // audio effects still receive an empty buffer below.
                         break;
 
                     case PluginStage::audiofx:
                     default:
                     {
                         juce::MidiBuffer noMidi;
-                        auto& effectMidi = slot.acceptsMidi() ? nodeMidi : noMidi;
+                        auto& effectMidi = slot.acceptsMidi() ? copyOfNodeMidi() : noMidi;
                         const bool routedKey = slot.sidechainSourceIndex >= 0
                             && slot.sidechainSourceIndex < trackCount
                             && slot.sidechainChannels > 0;

@@ -1030,6 +1030,7 @@ namespace dishsoap
             juce::AudioBuffer<float> pluginBus;
             juce::MidiBuffer midi;
             juce::MidiBuffer release;   // note-offs built for an instrument (pre-sized)
+            juce::MidiBuffer plugin;    // the copy of midi one plug-in is given (pre-sized)
         };
 
         class RenderWorker;
