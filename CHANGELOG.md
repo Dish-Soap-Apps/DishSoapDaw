@@ -494,6 +494,8 @@ earlier test builds, which were never published.
   before them emptied the notes on their way through the chain, so after any
   VST3 instrument the Vocoder stayed on its Drone Note and the Resonator on its
   Idle Harmony. Projects with either one on a MIDI track can sound different.
+- Guitar's "Chord: One-Finger Power" and "Chord: Clean Open Major" programs
+  play chords from single notes. They loaded with Chord off.
 - Dish Soap and Dish Soap Audio open on Linux when they are started at idle
   priority (the SCHED_IDLE policy). The system refused the threads they tried
   to create, so they froze while opening. Some desktops give that priority to

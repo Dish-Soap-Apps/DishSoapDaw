@@ -80,18 +80,23 @@ namespace dishsoap
             { "body", 0.42f }, { "bodysize", 0.58f }, { "material", 0.62f },
             { "coupling", 0.40f }, { "width", 0.68f }, { "double", 0.0f },
             { "bendrange", 2 }, { "level", -3.0f }, { "lowtuning", 0 },
-            { "pickupvoice", 0 }, { "doublefeel", 0 }
+            { "pickupvoice", 0 }, { "doublefeel", 0 }, { "chord", 0 }
         };
         auto preset = [&defaults] (juce::String name, std::vector<KV> changes)
         {
             FactoryPreset result { std::move (name), defaults };
             for (const auto& change : changes)
-                for (auto& stored : result.values)
-                    if (stored.first == change.first)
-                    {
-                        stored.second = change.second;
-                        break;
-                    }
+            {
+                const auto stored = std::find_if (result.values.begin(), result.values.end(),
+                    [&change] (const KV& value) { return value.first == change.first; });
+                // A setting missing from the defaults above used to be dropped
+                // without a word, so keep it; validateFactoryPrograms() below
+                // still rejects an id that is not a parameter.
+                if (stored != result.values.end())
+                    stored->second = change.second;
+                else
+                    result.values.push_back (change);
+            }
             return result;
         };
 

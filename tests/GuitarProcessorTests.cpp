@@ -208,6 +208,44 @@ TEST_CASE_METHOD (GuitarJuceFixture, "Guitar processor exposes a validated produ
     CHECK (processor.apvts.getParameter ("palmpos") != nullptr);
 }
 
+TEST_CASE_METHOD (GuitarJuceFixture, "Guitar chord programs switch chord mode on and other programs leave it off")
+{
+    // Both loaded with Chord Off: the bank's defaults had no "chord" entry, and
+    // a program could only override a setting that was already in that list.
+    GuitarProcessor processor;
+    const auto chordAfterLoading = [&processor] (const juce::String& wanted)
+    {
+        for (int program = 0; program < processor.getNumPrograms(); ++program)
+            if (processor.getProgramName (program) == wanted)
+            {
+                processor.setCurrentProgram (program);
+                return juce::roundToInt (processor.apvts.getRawParameterValue ("chord")->load());
+            }
+        return -1;
+    };
+    CHECK (chordAfterLoading ("Chord: One-Finger Power") == dsp::guitarChordPower5);
+    CHECK (chordAfterLoading ("Chord: Clean Open Major") == dsp::guitarChordMajor);
+    CHECK (chordAfterLoading ("Chug: Power Chords") == dsp::guitarChordOff);
+    CHECK (chordAfterLoading ("Init") == dsp::guitarChordOff);
+
+    // One held root really sounds as a chord.
+    for (const auto* name : { "Chord: One-Finger Power", "Chord: Clean Open Major" })
+    {
+        INFO (name);
+        GuitarProcessor player;
+        for (int program = 0; program < player.getNumPrograms(); ++program)
+            if (player.getProgramName (program) == name)
+                player.setCurrentProgram (program);
+        player.prepareToPlay (48000, 128);
+        juce::AudioBuffer<float> block (2, 128);
+        block.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 43, 0.8f), 0);
+        player.processBlock (block, midi);
+        CHECK (player.uiVoicedNoteCount.load() >= 2);
+    }
+}
+
 TEST_CASE_METHOD (GuitarJuceFixture, "Guitar performance is deterministic and callback-size invariant")
 {
     const auto small = renderPerformance (64);
