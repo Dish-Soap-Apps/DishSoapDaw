@@ -393,7 +393,7 @@ namespace dishsoap
             const std::array<juce::Colour,4> colours {{
                 juce::Colour(0xff72D09B),juce::Colour(0xffE1B45B),juce::Colour(0xff6DBCCB),juce::Colour(0xff6DBCCB)
             }};
-            constexpr float axisLow=5.0f,axisHigh=25.0f;
+            static constexpr float axisLow=5.0f,axisHigh=25.0f;
             const juce::Colour caption(0xffABA188),faint(0xff8A8068);
 
             graphics.saveState();

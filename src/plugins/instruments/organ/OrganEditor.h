@@ -182,7 +182,7 @@ private:
         g.setColour(ink);g.setFont(juce::FontOptions(10.0f));
         g.drawText(juce::String(keys)+(keys==1?" key sounding":" keys sounding")+"    10 ms per division",header,juce::Justification::centredRight);
 
-        constexpr float edgeGain=0.5f;
+        static constexpr float edgeGain=0.5f;
         const auto yOf=[&plot](float sample){return plot.getCentreY()-sample/edgeGain*plot.getHeight()*0.5f;};
         const double sampleRate=organ.getSampleRate()>0.0?organ.getSampleRate():48000.0;
         const float spanMs=(float)(OrganProcessor::scopeSize*OrganProcessor::scopeDecimation*1000.0/sampleRate);

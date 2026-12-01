@@ -243,8 +243,9 @@ namespace dishsoap
                 for (int i = 0; i < BeatsProcessor::getNumFactoryGrooves(); ++i)
                     m.addItem (i + 1, BeatsProcessor::factoryGrooveName (i));
 
+                juce::Component::SafePointer<BeatsEditor> safe (this);
                 m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (groovesButton),
-                                 [safe = juce::Component::SafePointer<BeatsEditor> (this)] (int r)
+                                 [safe] (int r)
                                  {
                                      if (safe == nullptr || r <= 0) return;
                                      safe->proc.loadFactoryGroove (r - 1);

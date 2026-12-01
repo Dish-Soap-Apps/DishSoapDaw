@@ -367,8 +367,9 @@ namespace dishsoap
                     w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
                     applyAlertActionRole (*w, "Reset", ActionRole::danger);
                     applyAlertActionRole (*w, "Cancel", ActionRole::quiet);
+                    juce::Component::SafePointer<AppearanceTab> safe (this);
                     w->enterModalState (true, juce::ModalCallbackFunction::create (
-                        [safe = juce::Component::SafePointer<AppearanceTab> (this)] (int r)
+                        [safe] (int r)
                         {
                             if (safe != nullptr && r == 1 && safe->onResetSettings)
                                 safe->onResetSettings();

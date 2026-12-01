@@ -1554,8 +1554,9 @@ namespace dishsoap
         {
             engine.pushLiveEvent (note, velocity, true);
             // SafePointer: the 180ms note-off can outlive the component at quit.
+            juce::Component::SafePointer<MainComponent> safe (this);
             juce::Timer::callAfterDelay (180,
-                [safe = juce::Component::SafePointer<MainComponent> (this), note]
+                [safe, note]
                 { if (safe != nullptr) safe->engine.pushLiveEvent (note, 0.0f, false); });
         };
 
@@ -2010,7 +2011,8 @@ namespace dishsoap
             }
             // Same unsaved-changes gate as any other open - a recent-file click
             // must not be the one path that quietly discards work.
-            confirmDiscardChanges ([safe = Component::SafePointer<MainComponent> (this), file]
+            Component::SafePointer<MainComponent> safe (this);
+            confirmDiscardChanges ([safe, file]
                                    {
                                        if (safe != nullptr) safe->openProjectFile (file);
                                    },
@@ -2120,8 +2122,9 @@ namespace dishsoap
                 openWelcome();
                 return;
             }
+            Component::SafePointer<MainComponent> safe (this);
             confirmDiscardChanges (
-                [safe = Component::SafePointer<MainComponent> (this), preset]
+                [safe, preset]
                 {
                     if (safe == nullptr) return;
                     safe->startNewProjectFromTemplate (preset);
@@ -2304,8 +2307,9 @@ namespace dishsoap
         {
             if (splash == nullptr) return;
             juce::Desktop::getInstance().getAnimator().fadeOut (splash.get(), 350);
+            juce::Component::SafePointer<MainComponent> safe (this);
             juce::Timer::callAfterDelay (380,
-                [safe = juce::Component::SafePointer<MainComponent> (this)]
+                [safe]
                 { if (safe != nullptr) safe->splash.reset(); });
         };
         splash->setStage (0.15f);
@@ -4862,8 +4866,8 @@ namespace dishsoap
                         if (auto* clapSource = dynamic_cast<ClapHostChangeSource*> (
                                 instances[nodeId].get()))
                         {
-                            parameterInfoChanged = [safe = Component::SafePointer<MainComponent> (this),
-                                                    nodeId, clapSource]
+                            Component::SafePointer<MainComponent> safe (this);
+                            parameterInfoChanged = [safe, nodeId, clapSource]
                             {
                                 if (safe == nullptr
                                     || ! clapSource->isClapParameterTopologyChanging())
@@ -11553,9 +11557,10 @@ namespace dishsoap
                         MessageBoxIconType::QuestionIcon);
                     w->addButton ("Recover autosave", 1);
                     w->addButton ("Open saved version", 2);
+                    Component::SafePointer<MainComponent> safe (this);
                     w->enterModalState (true,
                         ModalCallbackFunction::create (
-                            [safe = Component::SafePointer<MainComponent> (this), file, sidecar] (int r)
+                            [safe, file, sidecar] (int r)
                             {
                                 if (safe == nullptr) return;
                                 if (r == 1 && safe->model.loadFrom (sidecar))
@@ -12901,8 +12906,9 @@ namespace dishsoap
             };
         p->onChoose = [this, win] (juce::String templateId) mutable
         {
+            Component::SafePointer<MainComponent> safe (this);
             confirmDiscardChanges (
-                [safe = Component::SafePointer<MainComponent> (this), win, templateId]() mutable
+                [safe, win, templateId]() mutable
                 {
                     if (safe == nullptr) return;
                     safe->startNewProjectFromTemplate (templateId);

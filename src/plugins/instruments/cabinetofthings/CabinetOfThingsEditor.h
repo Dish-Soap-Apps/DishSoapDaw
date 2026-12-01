@@ -378,7 +378,7 @@ namespace dishsoap
             // The meters. -60 dB at the left of each bar, 0 dB at the right;
             // nothing is drawn for anything quieter, so silence is empty.
             constexpr int labelWidth = 56, rowHeight = 18;
-            constexpr float bottomDb = -60.0f;
+            static constexpr float bottomDb = -60.0f;
             struct Meter { const char* name; float gain; juce::Colour colour; };
             const std::array<Meter, 4> meters {{
                 { "STRIKE", cabinet.uiStrike.load (std::memory_order_relaxed), juce::Colour (0xffE2B85C) },

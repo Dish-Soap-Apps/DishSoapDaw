@@ -4088,7 +4088,8 @@ namespace dishsoap
                     // A closing menu hands the keyboard back to whatever had it,
                     // which would take it from the name editor and close it at
                     // once. Start the rename after that has happened.
-                    Timer::callAfterDelay (120, [safe = Component::SafePointer<TimelineView> (this), track]
+                    Component::SafePointer<TimelineView> safe (this);
+                    Timer::callAfterDelay (120, [safe, track]
                     {
                         if (safe == nullptr || ! track.isValid())
                             return;
@@ -4221,7 +4222,8 @@ namespace dishsoap
         {
             if (renameEditor != nullptr && Time::getMillisecondCounter() - openedAt < 500)
             {
-                MessageManager::callAsync ([safe = Component::SafePointer<TimelineView> (this)]
+                Component::SafePointer<TimelineView> safe (this);
+                MessageManager::callAsync ([safe]
                 {
                     if (safe != nullptr && safe->renameEditor != nullptr)
                         safe->renameEditor->grabKeyboardFocus();

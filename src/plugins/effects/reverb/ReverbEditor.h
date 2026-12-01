@@ -243,7 +243,7 @@ namespace dishsoap
             auto m = area.toFloat();
             displayPanel (g, m, 3.0f);
 
-            constexpr float floorDb = -60.0f;
+            static constexpr float floorDb = -60.0f;
             const auto y = [&m] (float db)
             {
                 return m.getY() + 7.0f + juce::jlimit (0.0f, -floorDb, -db) / -floorDb * (m.getHeight() - 14.0f);

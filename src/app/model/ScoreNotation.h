@@ -724,7 +724,7 @@ namespace dishsoap::notation
         VoiceAssignment result;
         result.voices.assign (events.size(), 0);
         maxVoicesPerStaff = std::max (1, maxVoicesPerStaff);
-        constexpr double epsilon = 1.0e-7;
+        static constexpr double epsilon = 1.0e-7;
 
         for (int staff = 0; staff < 2; ++staff)
         {

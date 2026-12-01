@@ -264,7 +264,7 @@ namespace dishsoap
                                header, juce::Justification::centredRight);
 
             // The top and bottom edges are half of full scale, -6 dB.
-            constexpr float edgeGain = 0.5f;
+            static constexpr float edgeGain = 0.5f;
             const auto yOf = [&plot] (float sample)
             {
                 return plot.getCentreY() - sample / edgeGain * plot.getHeight() * 0.5f;

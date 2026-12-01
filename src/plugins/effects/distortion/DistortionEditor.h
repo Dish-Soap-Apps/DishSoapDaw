@@ -237,7 +237,7 @@ namespace dishsoap
             if (shownOut < 1.0e-5f) shownOut = 0.0f;
             const float db = juce::Decibels::gainToDecibels (shownOut, -100.0f);
 
-            constexpr float span = meterTopDb - meterBottomDb;
+            static constexpr float span = meterTopDb - meterBottomDb;
             const auto y = [&r] (float atDb)
             {
                 return r.getY() + (meterTopDb - juce::jlimit (meterBottomDb, meterTopDb, atDb)) / span * r.getHeight();

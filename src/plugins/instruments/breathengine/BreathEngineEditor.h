@@ -375,7 +375,7 @@ namespace dishsoap
                          const char* name, const juce::String& reading, juce::Colour needle)
         {
             constexpr float radius = 38.0f;
-            constexpr float sweep = juce::MathConstants<float>::pi * 1.5f;
+            static constexpr float sweep = juce::MathConstants<float>::pi * 1.5f;
             const juce::Point<float> centre ((float) cell.getCentreX(), (float) cell.getY() + 46.0f);
             const juce::Colour face (0xffD8D1B7), ink (0xff263036), label (0xffBECAC2);
             const auto direction = [] (float along)

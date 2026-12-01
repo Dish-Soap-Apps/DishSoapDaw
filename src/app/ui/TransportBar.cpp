@@ -80,8 +80,9 @@ namespace dishsoap
         projectButton.onClick = [this]
         {
             auto menu = buildMenu (0);
+            Component::SafePointer<TransportBar> safe (this);
             menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&projectButton),
-                                [safe = Component::SafePointer<TransportBar> (this)] (int r)
+                                [safe] (int r)
                                 {
                                     if (safe != nullptr) safe->handleMenuResult (r);
                                 });

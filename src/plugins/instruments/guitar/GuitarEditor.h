@@ -569,7 +569,7 @@ namespace dishsoap
                 const auto letters = meterArea.removeFromBottom (16.0f);
                 auto lanes = meterArea.reduced (4.0f, 7.0f);
                 const auto scale = lanes.removeFromLeft (31.0f);
-                constexpr float floorDb = -60.0f;
+                static constexpr float floorDb = -60.0f;
                 const auto levelY = [&lanes] (float db)
                 {
                     return lanes.getY() + juce::jlimit (floorDb, 0.0f, db) / floorDb * lanes.getHeight();

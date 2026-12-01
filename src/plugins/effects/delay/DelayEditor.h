@@ -46,7 +46,11 @@ namespace dishsoap
             knobs.at ("spread").slider->setTooltip ("How far the extra taps lean left and right. Applies when Taps is 2 or more.");
             for (auto* id : pictureParameters)
                 state.addParameterListener (id, &relay);
-            relay.onChange = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<DelayEditor> (this)] { if (sp) sp->repaint(); }); };
+            relay.onChange = [this]
+            {
+                juce::Component::SafePointer<DelayEditor> safe (this);
+                juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->repaint(); });
+            };
             setSize (2 * margin + knobCardWidth() + margin + echoCardWidth,
                      titleHeight + 2 * margin + knobCardHeight());
             updateActiveControls();

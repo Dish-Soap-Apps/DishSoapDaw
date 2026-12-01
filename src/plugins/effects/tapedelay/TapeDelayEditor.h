@@ -230,7 +230,7 @@ namespace dishsoap
             const auto r = area.toFloat();
             displayPanel (g, r);
 
-            constexpr float span = echoTopDb - echoBottomDb;
+            static constexpr float span = echoTopDb - echoBottomDb;
             const auto y = [&r] (float db)
             {
                 return r.getY() + (echoTopDb - juce::jlimit (echoBottomDb, echoTopDb, db)) / span * r.getHeight();

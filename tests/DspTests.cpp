@@ -3373,7 +3373,7 @@ TEST_CASE ("Tempo guess from loop length")
 
 TEST_CASE ("Audio tempo detection finds periodic onsets and rejects silence")
 {
-    constexpr double rate = 48000.0;
+    static constexpr double rate = 48000.0;
     auto pulseTrain = [] (double bpm)
     {
         juce::AudioBuffer<float> audio (1, (int) (rate * 8.0));

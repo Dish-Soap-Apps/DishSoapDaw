@@ -1857,47 +1857,50 @@ namespace dishsoap
                 std::memory_order_acquire);
         }
 
+        // These lambdas leave out CLAP_ABI: MSVC rejects a calling convention
+        // after a lambda's parameters, and one that captures nothing converts
+        // to the function type CLAP asks for without it.
         const clap_host_log_t hostLog {
-            [] (const clap_host_t*, clap_log_severity severity, const char* message) CLAP_ABI
+            [] (const clap_host_t*, clap_log_severity severity, const char* message)
             {
                 Logger::writeToLog ("CLAP[" + String (severity) + "]: " + text (message));
             } };
         const clap_host_thread_check_t hostThreadCheck {
-            [] (const clap_host_t*) CLAP_ABI { return MessageManager::getInstance()->isThisTheMessageThread(); },
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t*) { return MessageManager::getInstance()->isThisTheMessageThread(); },
+            [] (const clap_host_t* host)
             {
                 if (auto* owner = ownerOf (host)) return owner->isAudioThread();
                 return false;
             } };
         const clap_host_params_t hostParams {
-            [] (const clap_host_t* host, clap_param_rescan_flags flags) CLAP_ABI
+            [] (const clap_host_t* host, clap_param_rescan_flags flags)
             { if (auto* owner = ownerOf (host)) owner->requestParameterRescan (flags); },
-            [] (const clap_host_t*, clap_id, clap_param_clear_flags) CLAP_ABI {},
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t*, clap_id, clap_param_clear_flags) {},
+            [] (const clap_host_t* host)
             { if (auto* owner = ownerOf (host)) owner->requestParamFlush(); } };
         const clap_host_state_t hostState {
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t* host)
             {
                 if (auto* owner = ownerOf (host))
                     owner->updateHostDisplay (
                         AudioProcessor::ChangeDetails{}.withNonParameterStateChanged (true));
             } };
         const clap_host_latency_t hostLatency {
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t* host)
             { if (auto* owner = ownerOf (host)) owner->requestLatencyUpdate(); } };
         const clap_host_tail_t hostTail {
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t* host)
             { if (auto* owner = ownerOf (host)) owner->requestTailUpdate(); } };
         const clap_host_note_ports_t hostNotePorts {
-            [] (const clap_host_t*) CLAP_ABI -> uint32_t
+            [] (const clap_host_t*) -> uint32_t
             {
                 return CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI
                     | CLAP_NOTE_DIALECT_MIDI_MPE | CLAP_NOTE_DIALECT_MIDI2;
             },
-            [] (const clap_host_t* host, uint32_t flags) CLAP_ABI
+            [] (const clap_host_t* host, uint32_t flags)
             { if (auto* owner = ownerOf (host)) owner->requestNotePortRescan (flags); } };
         const clap_host_audio_ports_t hostAudioPorts {
-            [] (const clap_host_t*, uint32_t flag) CLAP_ABI
+            [] (const clap_host_t*, uint32_t flag)
             {
                 constexpr uint32_t supported = CLAP_AUDIO_PORTS_RESCAN_NAMES
                     | CLAP_AUDIO_PORTS_RESCAN_FLAGS | CLAP_AUDIO_PORTS_RESCAN_CHANNEL_COUNT
@@ -1905,27 +1908,27 @@ namespace dishsoap
                     | CLAP_AUDIO_PORTS_RESCAN_IN_PLACE_PAIR | CLAP_AUDIO_PORTS_RESCAN_LIST;
                 return flag != 0 && (flag & ~supported) == 0;
             },
-            [] (const clap_host_t* host, uint32_t flags) CLAP_ABI
+            [] (const clap_host_t* host, uint32_t flags)
             { if (auto* owner = ownerOf (host)) owner->requestAudioPortRescan (flags); } };
         const clap_host_gui_t hostGui {
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t* host)
             { if (auto* owner = ownerOf (host)) owner->requestGuiResizeHintsChanged(); },
-            [] (const clap_host_t* host, uint32_t width, uint32_t height) CLAP_ABI
+            [] (const clap_host_t* host, uint32_t width, uint32_t height)
             {
                 if (auto* owner = ownerOf (host)) return owner->requestGuiResize (width, height);
                 return false;
             },
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t* host)
             {
                 if (auto* owner = ownerOf (host)) return owner->requestGuiShow();
                 return false;
             },
-            [] (const clap_host_t* host) CLAP_ABI
+            [] (const clap_host_t* host)
             {
                 if (auto* owner = ownerOf (host)) return owner->requestGuiHide();
                 return false;
             },
-            [] (const clap_host_t* host, bool wasDestroyed) CLAP_ABI
+            [] (const clap_host_t* host, bool wasDestroyed)
             { if (auto* owner = ownerOf (host)) owner->notifyGuiClosed (wasDestroyed); } };
 
         HostContext::HostContext()
@@ -1936,7 +1939,7 @@ namespace dishsoap
             host.vendor = "Dish Soap";
             host.url = "https://github.com/Dish-Soap-Apps/DishSoapDaw";
             host.version = "0.1.0";
-            host.get_extension = [] (const clap_host_t*, const char* id) CLAP_ABI -> const void*
+            host.get_extension = [] (const clap_host_t*, const char* id) -> const void*
             {
                 if (std::strcmp (id, CLAP_EXT_LOG) == 0) return &hostLog;
                 if (std::strcmp (id, CLAP_EXT_THREAD_CHECK) == 0) return &hostThreadCheck;
@@ -1949,11 +1952,11 @@ namespace dishsoap
                 if (std::strcmp (id, CLAP_EXT_GUI) == 0) return &hostGui;
                 return nullptr;
             };
-            host.request_restart = [] (const clap_host_t* h) CLAP_ABI
+            host.request_restart = [] (const clap_host_t* h)
             { if (auto* instance = ownerOf (h)) instance->requestRestart(); };
-            host.request_process = [] (const clap_host_t* h) CLAP_ABI
+            host.request_process = [] (const clap_host_t* h)
             { if (auto* instance = ownerOf (h)) instance->parameterWasSet(); };
-            host.request_callback = [] (const clap_host_t* h) CLAP_ABI
+            host.request_callback = [] (const clap_host_t* h)
             { if (auto* instance = ownerOf (h)) instance->requestMainThreadCallback(); };
         }
 

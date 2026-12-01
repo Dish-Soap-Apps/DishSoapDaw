@@ -407,8 +407,8 @@ namespace dishsoap
             const auto plotBox = area;
             const auto plot = plotBox.toFloat();
 
-            constexpr float lowHz = 100.0f, decades = 2.0f;         // 100 Hz to 10 kHz
-            constexpr float topDb = 6.0f, bottomDb = -60.0f;
+            static constexpr float lowHz = 100.0f, decades = 2.0f;         // 100 Hz to 10 kHz
+            static constexpr float topDb = 6.0f, bottomDb = -60.0f;
             const auto xFor = [plot] (float hz)
             {
                 return plot.getX() + juce::jlimit (0.0f, 1.0f, std::log10 (juce::jmax (1.0f, hz) / lowHz) / decades)

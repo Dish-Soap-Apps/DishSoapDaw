@@ -474,9 +474,9 @@ namespace dishsoap
                                            "MIDI note (0-127)");
                     window->addButton ("Use note", 1, juce::KeyPress (juce::KeyPress::returnKey));
                     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                    juce::Component::SafePointer<PianoRollEditor> safe (this);
                     window->enterModalState (true, juce::ModalCallbackFunction::create (
-                        [safe = juce::Component::SafePointer<PianoRollEditor> (this),
-                         window, laneIndex] (int result)
+                        [safe, window, laneIndex] (int result)
                         {
                             if (safe == nullptr || result != 1
                                 || laneIndex >= (int) safe->ccLanes.size())
@@ -499,9 +499,9 @@ namespace dishsoap
                     window->addTextEditor ("channel", juce::String (channel), "MIDI channel (1-16)");
                     window->addButton ("Use channel", 1, juce::KeyPress (juce::KeyPress::returnKey));
                     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                    juce::Component::SafePointer<PianoRollEditor> safe (this);
                     window->enterModalState (true, juce::ModalCallbackFunction::create (
-                        [safe = juce::Component::SafePointer<PianoRollEditor> (this),
-                         window, laneIndex] (int result)
+                        [safe, window, laneIndex] (int result)
                         {
                             if (safe == nullptr || result != 1
                                 || laneIndex >= (int) safe->ccLanes.size())

@@ -127,7 +127,7 @@ namespace dishsoap
             displayPanel (g, r);
             displayPanel (g, gr);
 
-            constexpr float span = scopeTopDb - scopeBottomDb;
+            static constexpr float span = scopeTopDb - scopeBottomDb;
             const auto y = [&r] (float db)
             {
                 return r.getY() + (scopeTopDb - juce::jlimit (scopeBottomDb, scopeTopDb, db)) / span * r.getHeight();
