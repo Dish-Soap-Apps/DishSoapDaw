@@ -39,7 +39,7 @@ namespace dishsoap
         {
             int note = -1, channel = 1, write = 0;
             float velocity = 0.0f, pressure = 0.0f, timbre = 0.0f, frequency = 0.0f;
-            float envelope = 0.0f, breathState = 0.0f, boreFilter = 0.0f;
+            float envelope = 0.0f, breathState = 0.0f, boreFilter = 0.0f, boreOffset = 0.0f, air = 0.0f;
             float bodyLow = 0.0f, bodyHigh = 0.0f, lipState = 0.0f, lipVelocity = 0.0f;
             bool keyDown = false, sustained = false, releasing = false;
             std::uint64_t age = 0;

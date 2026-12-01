@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
 #include <vector>
 
 using Catch::Approx;
@@ -129,6 +132,307 @@ namespace
         processor.prepareToPlay (rate, 128);
         return render (processor, 24000, 128,
                        {{0,juce::MidiMessage::noteOn(1,60,.86f)}}).left;
+    }
+}
+
+namespace
+{
+    // How much of a steady note is really that note. The share is the energy
+    // at its harmonics (within about half a semitone) over all of it, so breath
+    // noise and thumps score near zero whatever their level. The cents come
+    // from the strongest point near the fundamental. A long Hann window keeps
+    // neighbouring notes and DC out of both.
+    struct PitchReading { double share = 0.0, fundamental = 0.0, cents = 0.0, rmsDb = -200.0; };
+
+    double toneEnergy (const std::vector<float>& audio, int start, int length, double hz, double sampleRate)
+    {
+        const double w = 2.0 * juce::MathConstants<double>::pi * hz / sampleRate, c = 2.0 * std::cos (w);
+        double s1 = 0.0, s2 = 0.0;
+        for (int i = 0; i < length; ++i)
+        {
+            const double window = .5 - .5 * std::cos (2.0 * juce::MathConstants<double>::pi * i / length);
+            const double s = audio[(size_t) (start + i)] * window + c * s1 - s2;
+            s2 = s1;
+            s1 = s;
+        }
+        // Scaled so a sine of amplitude a reads a*a/2, its mean square.
+        return (s1 * s1 + s2 * s2 - c * s1 * s2) * 8.0 / ((double) length * length);
+    }
+
+    PitchReading readPitch (const std::vector<float>& audio, int start, int length, int note, double sampleRate)
+    {
+        PitchReading reading;
+        double total = 1.0e-20, windowSum = 0.0;
+        for (int i = 0; i < length; ++i)
+        {
+            const double window = .5 - .5 * std::cos (2.0 * juce::MathConstants<double>::pi * i / length);
+            total += std::pow (audio[(size_t) (start + i)] * window, 2.0);
+            windowSum += window * window;
+        }
+        total /= windowSum;
+        reading.rmsDb = 10.0 * std::log10 (total);
+        const double base = juce::MidiMessage::getMidiNoteInHertz (note);
+        double best = 0.0;
+        for (double cents = -70.0; cents <= 70.0; cents += 2.0)
+        {
+            const double energy = toneEnergy (audio, start, length, base * std::pow (2.0, cents / 1200.0), sampleRate);
+            if (energy > best) { best = energy; reading.cents = cents; }
+        }
+        reading.fundamental = best / total;
+        const double tuned = base * std::pow (2.0, reading.cents / 1200.0);
+        double harmonic = 0.0;
+        for (int k = 1; tuned * k < sampleRate * .45 && k <= 24; ++k)
+        {
+            double strongest = 0.0;
+            for (double offset = -3.0; offset <= 3.0; offset += 1.0)
+                strongest = std::max (strongest, toneEnergy (audio, start, length, tuned * k + offset * sampleRate / length, sampleRate));
+            harmonic += strongest;
+        }
+        reading.share = std::min (1.0, harmonic / total);
+        return reading;
+    }
+
+    // Holds one note for 1.5 s and reads the last 0.6 s of it. program < 0
+    // keeps the defaults, model < 0 keeps the program's own.
+    PitchReading heldNote (int program, int note, int model = -1, double sampleRate = rate, float velocity = .8f,
+                           const std::vector<std::pair<const char*, float>>& changes = {})
+    {
+        BreathEngineProcessor processor;
+        if (program >= 0) processor.setCurrentProgram (program);
+        if (model >= 0) setParameter (processor, "model", (float) model);
+        for (const auto& [id, value] : changes) setParameter (processor, id, value);
+        processor.prepareToPlay (sampleRate, 128);
+        const int total = (int) (1.5 * sampleRate), length = (int) (.6 * sampleRate);
+        const auto audio = render (processor, total, 128, {{ 0, juce::MidiMessage::noteOn (1, note, velocity) }});
+        std::vector<float> mono (audio.left.size());
+        for (size_t i = 0; i < mono.size(); ++i) mono[i] = .5f * (audio.left[i] + audio.right[i]);
+        return readPitch (mono, total - length, length, note, sampleRate);
+    }
+}
+
+// Prints the pitch of every program; run it by name when changing a model.
+TEST_CASE ("Breath Engine pitch report", "[.report]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor names;
+    for (int program = -5; program < names.getNumPrograms(); ++program)
+    {
+        std::printf ("%-20s", program < 0 ? (juce::String ("defaults, model ") + juce::String (program + 5)).toRawUTF8()
+                                          : names.getProgramName (program).toRawUTF8());
+        for (int note : { 48, 55, 62, 69, 76 })
+        {
+            const auto r = program < 0 ? heldNote (-1, note, program + 5) : heldNote (program, note);
+            std::printf (" | %d: %3.0f%% f0 %3.0f%% %+4.0fc %5.1fdB", note, 100.0 * r.share, 100.0 * r.fundamental, r.cents, r.rmsDb);
+        }
+        std::printf ("\n");
+    }
+}
+
+// Prints each model's level for every program's settings, and the harmonics
+// of a held D4 in dB below its fundamental (2 to 7).
+TEST_CASE ("Breath Engine level and harmonic report", "[.report]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor names;
+    for (int program = -1; program < names.getNumPrograms(); ++program)
+    {
+        std::printf ("L %2d %-20s", program, program < 0 ? "defaults" : names.getProgramName (program).toRawUTF8());
+        for (int model = 0; model < 5; ++model) std::printf (" %6.2f", auditionLevel (program, model));
+        std::printf ("  own %6.2f", auditionLevel (program));
+        BreathEngineProcessor processor;
+        if (program >= 0) processor.setCurrentProgram (program);
+        processor.prepareToPlay (rate, 128);
+        const auto audio = render (processor, 72000, 128, {{ 0, juce::MidiMessage::noteOn (1, 62, .8f) }});
+        const double hz = juce::MidiMessage::getMidiNoteInHertz (62);
+        const double first = toneEnergy (audio.left, 43200, 28800, hz, rate);
+        std::printf ("  peak %5.1f  H2-7:", 20.0 * std::log10 (audio.peak + 1.0e-9));
+        for (int k = 2; k <= 7; ++k)
+            std::printf (" %4.0f", 10.0 * std::log10 (toneEnergy (audio.left, 43200, 28800, hz * k, rate) / first + 1.0e-12));
+        std::printf ("\n");
+    }
+}
+
+// Prints a fingerprint of every program's audition render, to prove that a
+// change to one model leaves the others bit for bit as they were.
+TEST_CASE ("Breath Engine fingerprints", "[.report]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor names;
+    for (int program = 0; program < names.getNumPrograms(); ++program)
+    {
+        BreathEngineProcessor processor;
+        processor.setCurrentProgram (program);
+        processor.prepareToPlay (rate, 128);
+        const auto result = render (processor, 5 * (int) rate, 128, auditionPhrase());
+        juce::uint64 hash = 1469598103934665603ull;
+        for (const auto* side : { &result.left, &result.right })
+            for (const float value : *side)
+            {
+                juce::uint32 bits = 0;
+                std::memcpy (&bits, &value, sizeof (bits));
+                hash = (hash ^ bits) * 1099511628211ull;
+            }
+        std::printf ("%2d %-20s %016llx\n", program, names.getProgramName (program).toRawUTF8(), (unsigned long long) hash);
+    }
+}
+
+TEST_CASE ("Every Breath Engine program plays the written note", "[pitch]")
+{
+    // The flute, clarinet and sax programs used to be breath noise and a thump:
+    // 0 to 1% of their sound was at the written pitch, and tests that asked
+    // only for some sound passed.
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BreathEngineProcessor names;
+    for (int program = 0; program < names.getNumPrograms(); ++program)
+        for (int note : { 43, 55, 67, 79 })
+        {
+            const auto r = heldNote (program, note);
+            INFO (names.getProgramName (program) << ", note " << note << ": " << 100.0 * r.share << "% harmonic, "
+                  << 100.0 * r.fundamental << "% fundamental, " << r.cents << " cents");
+            CHECK (r.share > .85);
+            CHECK (r.fundamental > .60);
+            CHECK (std::abs (r.cents) <= 4.0);
+        }
+}
+
+TEST_CASE ("Flute clarinet and sax hold their pitch across sample rates range and extreme settings", "[pitch]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    for (int model = 0; model < 3; ++model)
+    {
+        for (double sampleRate : { 44100.0, 48000.0, 96000.0 })
+            for (int note : { 36, 60, 84, 96 })
+            {
+                const auto r = heldNote (-1, note, model, sampleRate);
+                INFO ("model " << model << " at " << sampleRate << " Hz, note " << note << ": "
+                      << 100.0 * r.share << "% harmonic, " << 100.0 * r.fundamental << "% fundamental, " << r.cents << " cents");
+                CHECK (r.share > .90);
+                CHECK (r.fundamental > .60);
+                CHECK (std::abs (r.cents) <= 4.0);
+            }
+
+        // Each control at both ends on its own, then all together. Growl and
+        // vibrato are meant to move the note and have their own test above.
+        std::vector<std::vector<std::pair<const char*, float>>> settings;
+        for (const char* id : { "breath", "embouchure", "reed", "bore", "bell", "turbulence", "overblow", "body", "room" })
+            for (float value : { id == std::string ("breath") ? .15f : 0.0f, 1.0f })
+                settings.push_back ({ { id, value } });
+        settings.push_back ({ { "brightness", 500.0f } });
+        settings.push_back ({ { "brightness", 18000.0f } });
+        for (float value : { 0.0f, 1.0f })
+            settings.push_back ({ { "embouchure", value }, { "reed", value }, { "bore", value }, { "bell", value } });
+        for (const auto& changes : settings)
+            for (int note : { 48, 72 })
+            {
+                const auto r = heldNote (-1, note, model, rate, .8f, changes);
+                INFO ("model " << model << ", " << changes.front().first << " = " << changes.front().second
+                      << (changes.size() > 1 ? " and the rest" : "") << ", note " << note << ": "
+                      << 100.0 * r.share << "% harmonic, " << 100.0 * r.fundamental << "% fundamental, "
+                      << r.cents << " cents, " << r.rmsDb << " dB");
+                CHECK (r.share > .75);
+                CHECK (r.fundamental > .40);
+                CHECK (std::abs (r.cents) <= 4.0);
+                CHECK (r.rmsDb > -60.0);
+            }
+
+        // Soft and hard playing both speak.
+        for (float velocity : { .1f, 1.0f })
+            CHECK (heldNote (-1, 62, model, rate, velocity).share > .85);
+    }
+}
+
+TEST_CASE ("Flute clarinet and sax keep their own harmonics", "[pitch]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    // Harmonics 2 to 5 of a held D4 in dB against its fundamental, averaged
+    // over the model's six programs.
+    auto harmonics = [] (int model)
+    {
+        std::array<double, 6> level {};
+        for (int program = model * 6; program < model * 6 + 6; ++program)
+        {
+            BreathEngineProcessor processor;
+            processor.setCurrentProgram (program);
+            processor.prepareToPlay (rate, 128);
+            const auto audio = render (processor, 72000, 128, {{ 0, juce::MidiMessage::noteOn (1, 62, .8f) }});
+            const double hz = juce::MidiMessage::getMidiNoteInHertz (62);
+            const double first = toneEnergy (audio.left, 43200, 28800, hz, rate);
+            for (size_t k = 2; k <= 5; ++k)
+                level[k] += 10.0 * std::log10 (toneEnergy (audio.left, 43200, 28800, hz * (double) k, rate) / first + 1.0e-12) / 6.0;
+        }
+        return level;
+    };
+    const auto flute = harmonics (0), clarinet = harmonics (1), sax = harmonics (2);
+    CHECK (flute[2] < -12.0);              // close to a sine ...
+    CHECK (flute[2] > flute[3]);           // ... with the octave above it first
+    CHECK (clarinet[3] > clarinet[2] + 20.0);   // odd harmonics only
+    CHECK (clarinet[5] > clarinet[4] + 20.0);
+    CHECK (sax[2] > -16.0);                // a full series, stronger than the flute's
+    CHECK (sax[4] > -26.0);
+    CHECK (sax[4] > flute[4] + 8.0);
+
+    // Blowing harder brightens the sax, not only its level.
+    auto brightness = [] (float breath)
+    {
+        const auto r = heldNote (-1, 62, 2, rate, .8f, { { "breath", breath } });
+        return 1.0 - r.fundamental / r.share;
+    };
+    CHECK (brightness (1.0f) > brightness (.25f) * 1.2);
+}
+
+TEST_CASE ("Embouchure shapes every model and reed tension every model but the flute", "[pitch]")
+{
+    // What the editor shows as active for each model (updateControlStates).
+    juce::ScopedJuceInitialiser_GUI initialise;
+    auto changes = [] (int model, const char* id)
+    {
+        auto play = [=] (float value)
+        {
+            BreathEngineProcessor processor;
+            setParameter (processor, "model", (float) model);
+            setParameter (processor, id, value);
+            processor.prepareToPlay (rate, 128);
+            return render (processor, 24000, 128, {{ 0, juce::MidiMessage::noteOn (1, 62, .8f) }}).left;
+        };
+        return difference (play (.1f), play (.9f)) > 1.0e-4;
+    };
+    for (int model = 0; model < 5; ++model)
+    {
+        INFO ("model " << model);
+        CHECK (changes (model, "embouchure"));
+        CHECK (changes (model, "reed") == (model != 0));
+    }
+}
+
+TEST_CASE ("A Breath Engine sax line changes pitch with every note in each voice mode", "[pitch]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        BreathEngineProcessor processor;
+        processor.setCurrentProgram (12);   // Velvet Alto
+        setParameter (processor, "voiceMode", (float) mode);
+        setParameter (processor, "release", .05f);
+        setParameter (processor, "room", 0.0f);
+        processor.prepareToPlay (rate, 128);
+        // Each note overlaps the last a little, as a played legato line does.
+        constexpr std::array<int, 4> line {{ 66, 69, 71, 74 }};
+        constexpr int step = 36000, overlap = 960;
+        std::vector<Event> events;
+        for (int i = 0; i < (int) line.size(); ++i)
+        {
+            events.push_back ({ i * step, juce::MidiMessage::noteOn (1, line[(size_t) i], .8f) });
+            events.push_back ({ (i + 1) * step + overlap, juce::MidiMessage::noteOff (1, line[(size_t) i]) });
+        }
+        std::sort (events.begin(), events.end(), [] (const Event& a, const Event& b) { return a.sample < b.sample; });
+        const auto audio = render (processor, (int) line.size() * step, 128, events);
+        for (int i = 0; i < (int) line.size(); ++i)
+        {
+            const auto r = readPitch (audio.left, i * step + 16000, 18000, line[(size_t) i], rate);
+            INFO ("mode " << mode << ", note " << line[(size_t) i] << ": " << 100.0 * r.share << "% harmonic, " << r.cents << " cents");
+            CHECK (r.share > .85);
+            CHECK (std::abs (r.cents) <= 6.0);
+        }
     }
 }
 

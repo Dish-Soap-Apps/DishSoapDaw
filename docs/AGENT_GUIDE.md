@@ -755,7 +755,7 @@ Instruments go in a MIDI track's instrument slot and play the notes you write. S
 
 **Type:** Instrument for a MIDI track's instrument slot. `Voice Mode` sets Poly (16 voices), Mono or Legato.
 
-**Sound:** Physically modelled wind instruments: a breath-driven waveguide bore excited by a flute jet, a clarinet or sax reed, brass lips, or a blend of these ("Hybrid"). The result is breathy and organic, with air noise, key clicks and bore resonance. Flute is airy, clarinet hollow and woody, sax reedy, and brass bright when pushed. Notes swell in over `Breath Attack`, sustain while held and fade over `Breath Release`. Velocity sets breath pressure, so harder notes are louder and brighter.
+**Sound:** Physically modelled wind instruments: a breath-driven waveguide bore excited by a flute jet, a clarinet or sax reed, brass lips, or a blend of these ("Hybrid"). The result is organic, with air noise, key clicks and bore resonance. Flute is close to a pure tone with air around it, clarinet hollow and woody (odd harmonics), sax reedy with a full set of harmonics that brightens with breath, and brass bright when pushed. Notes swell in over `Breath Attack`, sustain while held and fade over `Breath Release`. Velocity sets breath pressure, so harder notes are louder and brighter.
 
 **Good for:** expressive solo lines, sax and flute hooks, jazz and lounge melodies, film themes, soft brass swells, odd pipe and whistle textures.
 
@@ -767,8 +767,8 @@ Instruments go in a MIDI track's instrument slot and play the notes you write. S
 - `Breath Attack` (0.003-2.5 s) / `Breath Release` (0.02-8 s): onset and fade.
 - `Overblow` (0-1): upper-register edge.
 - `Growl` (0-1): rough wobble in the breath.
-- `Turbulence`, `Key Noise` (0-1): air hiss, key clicks.
-- `Brightness` (500-18000 Hz): tone filter.
+- `Turbulence`, `Key Noise` (0-1): air hiss, key clicks. Air is strongest on the flute; "Air Column" is the breathiest flute.
+- `Brightness` (500-18000 Hz): tone filter; on flute, clarinet and sax it darkens the air too.
 
 **Programs to start from:**
 - "Silver Flute" / "Bamboo Window": bright / softer flute.
@@ -779,7 +779,7 @@ Instruments go in a MIDI track's instrument slot and play the notes you write. S
 - "Lip Bend": slow-swelling mono brass.
 - "Glass Ocarina": dark hybrid pipe.
 
-**Level:** `Output` (-30 to +6 dB, default -5.5). Programs set calibrated values (-22.2 to +6 dB) so they play at matched loudness. Changing `Instrument Model` by hand keeps the level close on phrases, but flute and sax fade to a quieter sustain on long held notes, and Clarinet's level depends on `Breath Pressure` and `Reed or Lip Tension` (switching away from "Reed Chamber" can still jump about 28 dB). Check with analyze_mix.
+**Level:** `Output` (-30 to +6 dB, default 5.1). Programs set calibrated values (-2.8 to +4.3 dB) so they play at matched loudness. Changing `Instrument Model` by hand keeps Flute, Clarinet and Sax within about 1 dB of each other. Brass and Hybrid are usually within a few dB of them, but can be up to 7 dB quieter or 3 dB louder depending on the other settings. Check with analyze_mix.
 
 **Watch out for:** The names are loose. "Piccolo Lift" is a growling legato flute, and "Bass Flute Fog" is a dark mono flute; play it low.
 

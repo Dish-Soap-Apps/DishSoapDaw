@@ -41,8 +41,8 @@ namespace dishsoap
             modelValue = state.getRawParameterValue ("model");
             knobs.at ("reed").slider->setTooltip ("Reed or lip tension. Applies to the Clarinet, Sax, Brass "
                                                   "and Hybrid models: the Flute has no reed.");
-            knobs.at ("embouchure").slider->setTooltip ("Applies to the Flute, Brass and Hybrid models: the "
-                                                        "Clarinet and Sax reeds do not use it.");
+            knobs.at ("embouchure").slider->setTooltip ("How the player's mouth shapes the sound. It moves the "
+                                                        "Flute's air jet and adds edge to the other models.");
             modelBox.setTooltip ("Which instrument is modelled. Hybrid blends the flute's air jet, the sax "
                                  "reed and the brass lips, about a third each.");
             modeBox.setTooltip ("Poly: chords. Mono: one note at a time; a new note restarts the breath. "
@@ -129,13 +129,11 @@ namespace dishsoap
         }
 
         // What depends on the model, kept up to date from the timer. The
-        // flute jet has no reed or lip; the clarinet and sax reeds take no
-        // embouchure (only the jet and the brass lip do).
+        // flute jet has no reed or lip; every model uses the embouchure.
         void updateControlStates()
         {
             const int model = juce::jlimit (0, 4, (int) modelValue->load());
             pui::setActive (*knobs.at ("reed").slider, model != 0);
-            pui::setActive (*knobs.at ("embouchure").slider, model != 1 && model != 2);
         }
 
         void configureChoice (juce::ComboBox& box, std::initializer_list<const char*> items)

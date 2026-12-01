@@ -15,19 +15,20 @@ namespace dishsoap
             "attack", "release", "overblow", "growl", "vibratoRate", "vibratoDepth", "keyNoise",
             "brightness", "body", "room", "width", "output", "pitchRange"
         }};
-        // Fixed level of each excitation model against the flute jet for the
-        // same settings, so changing Instrument Model by hand changes the
-        // voice, not the volume. The brass lip is driven at the note frequency
-        // and pumps the bore about 24 dB harder; Hybrid carries a third of it
-        // and sits about 11 dB up (it is measured on its own: the bore is
-        // nonlinear, so no blend of the other trims predicts it). Values are
-        // the median offset over the defaults and every factory program's
-        // settings on the audition phrase. Sax matches the flute within 1 dB.
-        // The clarinet reed has no fixed offset to remove: how strongly it
-        // oscillates depends on breath and reed tension (-8 to +28 dB against
-        // the flute across the bank, level with it at the defaults), so it
-        // stays at 0 dB and its programs keep their own trims.
-        constexpr std::array<float, 5> modelLevelDb {{ 0.0f, 0.0f, 0.0f, -24.2f, -10.8f }};
+        // Fixed level of each excitation model for the same settings, so
+        // changing Instrument Model by hand changes the voice, not the volume.
+        // Brass and Hybrid came first, set from the median offset over the
+        // defaults and every factory program's settings on the audition phrase.
+        // The flute, clarinet and sax are set to meet them the same way. Their
+        // drive follows what the bore loses, so they track each other closely:
+        // the sax stays within about 1 dB of the flute on every program.
+        constexpr std::array<float, 5> modelLevelDb {{ -26.6f, -30.5f, -28.2f, -24.2f, -10.8f }};
+
+        // What a project saved before the model levels existed still carries in
+        // its Output. Only brass and Hybrid had a surplus then, so this is not
+        // modelLevelDb: the flute, clarinet and sax got their levels later,
+        // together with a new drive, and their saved Output must not move.
+        constexpr std::array<float, 5> savedSurplusDb {{ 0.0f, 0.0f, 0.0f, 24.2f, 10.8f }};
 
         float modelLevelFor (float modelValue) noexcept
         {
@@ -80,8 +81,11 @@ namespace dishsoap
                     NormalisableRange<float> (0, 1, .001f), .16f));
         result.add (std::make_unique<AudioParameterFloat> (ParameterID { "width", 1 }, "Width",
                     NormalisableRange<float> (0, 1, .001f), .72f));
+        // A new instance peaks at the -12 dBFS the other instruments do. It used
+        // to get there on the thump at the start of each flute note, with the
+        // tone itself about 10 dB lower.
         result.add (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output",
-                    NormalisableRange<float> (-30, 6, .1f), -5.5f));
+                    NormalisableRange<float> (-30, 6, .1f), 5.1f));
         result.add (std::make_unique<AudioParameterChoice> (ParameterID { "pitchRange", 1 }, "Pitch Bend Range",
                     StringArray { "2 ST", "12 ST", "24 ST", "48 ST" }, 1));
         return result;
@@ -112,9 +116,9 @@ namespace dishsoap
         // itself changes; brass and hybrid moved up by exactly that model
         // level and sound as loud as before.
         static constexpr std::array<float, 32> calibratedOutput {{
-            -0.7f, 1.2f, 2.4f, 0.6f, 4.0f, -0.7f, -1.6f, -12.1f,
-            -11.4f, -6.4f, -22.2f, 4.5f, 1.4f, -1.4f, 1.0f, 2.9f,
-            2.8f, 6.0f, 0.4f, 1.8f, 0.5f, 3.4f, -1.3f, 2.1f,
+            1.5f, 1.8f, 1.7f, 1.5f, -2.8f, 1.9f, 1.6f, 2.5f,
+            0.8f, 2.0f, -2.0f, 3.5f, 2.1f, 0.4f, 1.1f, 2.8f,
+            -2.0f, 4.3f, 0.4f, 1.8f, 0.5f, 3.4f, -1.3f, 2.1f,
             0.0f, 1.0f, 0.0f, 0.1f, 1.5f, 1.6f, 0.3f, 3.9f
         }};
         for (int program = 0; program < 32; ++program)
@@ -385,50 +389,113 @@ namespace dishsoap
         const float noise = noiseSample (voice.noise);
         const float growlLfo = (float) std::sin (voice.vibratoPhase * .47 + (double) voice.note * .31);
         const float pressure = voice.breathState * (1.0f + p[(size_t) growl] * growlLfo * .32f);
+        const float cutoff = juce::jlimit (300.0f, (float) sampleRate * .43f,
+            p[(size_t) brightness] * (.72f + p[(size_t) bore] * .44f + voice.timbre * .18f));
+        const float filterCoefficient = 1.0f - std::exp (-twoPi * cutoff / (float) sampleRate);
+        // Flute, clarinet and sax. Brass and Hybrid keep the bore they were
+        // voiced with, where the lip drive alone decides the pitch.
+        const bool jetOrReed = selectedModel <= 2;
+        // The bore filter delays each trip round the bore a little; shorten the
+        // bore by as much, so it still resonates at the written pitch up high.
+        const float filterDelay = jetOrReed ? (1.0f - filterCoefficient) / filterCoefficient : 0.0f;
         const float delaySamples = juce::jlimit (2.2f, (float) voice.delay.size() - 3.0f,
-                                                (float) sampleRate / juce::jmax (12.0f, voice.frequency));
-        const float returning = interpolatedDelay (voice, delaySamples);
+                                                (float) sampleRate / juce::jmax (12.0f, voice.frequency)
+                                                    - filterDelay);
+        float returning = interpolatedDelay (voice, delaySamples);
+        if (jetOrReed)
+        {
+            // A steady breath has a constant part. The bore returns nearly all
+            // of it each trip, so it used to build up until the bore saturated
+            // and could no longer ring at any pitch. Take it out, well below
+            // the note.
+            voice.boreOffset += (returning - voice.boreOffset)
+                * juce::jmin (.5f, twoPi * .02f * voice.frequency / (float) sampleRate);
+            returning -= voice.boreOffset;
+        }
         const float emb = juce::jlimit (0.0f, 1.0f, p[(size_t) embouchure] + voice.timbre * .24f);
         const float tension = p[(size_t) reed];
         const float turbulent = noise * p[(size_t) turbulence] * (.025f + pressure * .09f);
         voice.phase += twoPi * voice.frequency / sampleRate;
         if (voice.phase >= twoPi) voice.phase -= twoPi;
 
-        const float pressureDifference = pressure - returning * (.58f + p[(size_t) bore] * .25f);
-        const float fluteJet = std::tanh ((pressureDifference + turbulent) * (1.2f + emb * 4.2f))
-                             - pressureDifference * .36f;
-        const float reedOpening = juce::jlimit (0.0f, 1.0f,
-            1.0f - std::abs (pressureDifference) * (.72f + tension * 2.75f));
-        const float clarinetReed = pressureDifference * reedOpening * (1.35f + tension * .65f) + turbulent;
-        const float saxReed = std::tanh ((pressureDifference * (1.8f + tension * 3.0f) + turbulent) * 1.3f)
-                            * (.62f + reedOpening * .42f);
-        const float lip = (float) std::sin (voice.phase + returning * (1.0f + emb * 4.0f));
-        voice.lipState += (lip - voice.lipState) * (.018f + tension * .028f);
-        const float brassLip = std::tanh ((pressure * .72f + voice.lipState * (.40f + tension * .48f)
-                                          - returning * .62f + turbulent) * (1.3f + emb * 2.7f));
-        float excitation = selectedModel == 0 ? fluteJet
-                         : selectedModel == 1 ? clarinetReed
-                         : selectedModel == 2 ? saxReed
-                         : selectedModel == 3 ? brassLip
-                         : fluteJet * .34f + saxReed * .32f + brassLip * .34f;
+        float excitation = 0.0f;
+        if (jetOrReed)
+        {
+            // The jet or reed swings at the written pitch, as the brass lip
+            // does, and the returning wave pulls against it. Breath decides how
+            // far it swings, so playing harder is brighter as well as louder.
+            const float load = returning * (.18f + p[(size_t) bore] * .14f);
+            const float swing = .55f + pressure * .75f;
+            if (selectedModel == 0)
+            {
+                // Flute: the jet sweeps across the edge, a little off centre, so
+                // the octave is its first overtone. Driven gently to stay close
+                // to a sine; the embouchure moves the jet and adds edge.
+                const float aim = .60f + (emb - .5f) * .40f;
+                const float drive = .80f + emb * .35f;
+                excitation = (std::tanh (((float) std::sin (voice.phase) * swing - load + aim + turbulent) * drive)
+                              - std::tanh (aim * drive)) * .80f;
+            }
+            else if (selectedModel == 1)
+            {
+                // Clarinet: the reed opens and closes evenly, which leaves
+                // mostly odd harmonics. A stiffer reed snaps harder.
+                excitation = std::tanh (((float) std::sin (voice.phase) * swing - load + turbulent)
+                                        * (1.5f + tension * 2.6f + emb * .5f));
+            }
+            else
+            {
+                // Sax: the reed shuts faster than it opens, which fills in
+                // every harmonic, and more of them the harder it is blown.
+                const float lean = .30f + pressure * .55f + emb * .25f;
+                const float reed = (float) std::sin (voice.phase + lean * std::sin (voice.phase));
+                const float bias = .18f + tension * .22f;
+                const float drive = 1.2f + tension * 1.5f;
+                excitation = std::tanh ((reed * swing - load + bias + turbulent) * drive)
+                           - std::tanh (bias * drive);
+            }
+        }
+        else
+        {
+            const float pressureDifference = pressure - returning * (.58f + p[(size_t) bore] * .25f);
+            const float fluteJet = std::tanh ((pressureDifference + turbulent) * (1.2f + emb * 4.2f))
+                                 - pressureDifference * .36f;
+            const float reedOpening = juce::jlimit (0.0f, 1.0f,
+                1.0f - std::abs (pressureDifference) * (.72f + tension * 2.75f));
+            const float saxReed = std::tanh ((pressureDifference * (1.8f + tension * 3.0f) + turbulent) * 1.3f)
+                                * (.62f + reedOpening * .42f);
+            const float lip = (float) std::sin (voice.phase + returning * (1.0f + emb * 4.0f));
+            voice.lipState += (lip - voice.lipState) * (.018f + tension * .028f);
+            const float brassLip = std::tanh ((pressure * .72f + voice.lipState * (.40f + tension * .48f)
+                                              - returning * .62f + turbulent) * (1.3f + emb * 2.7f));
+            excitation = selectedModel == 3 ? brassLip
+                       : fluteJet * .34f + saxReed * .32f + brassLip * .34f;
+        }
         const float upper = (float) std::sin (voice.phase * (selectedModel == 1 ? 3.0 : 2.0));
         excitation = excitation * (1.0f - p[(size_t) overblow] * .28f)
                    + std::tanh (excitation * 1.8f + upper * pressure * .42f) * p[(size_t) overblow] * .52f;
 
-        const float cutoff = juce::jlimit (300.0f, (float) sampleRate * .43f,
-            p[(size_t) brightness] * (.72f + p[(size_t) bore] * .44f + voice.timbre * .18f));
-        const float filterCoefficient = 1.0f - std::exp (-twoPi * cutoff / (float) sampleRate);
         voice.boreFilter += (returning - voice.boreFilter) * filterCoefficient;
-        const float feedback = (.918f + p[(size_t) bore] * .052f + p[(size_t) bell] * .018f)
-                             * (.82f + voice.envelope * .18f);
-        const float next = std::tanh (voice.boreFilter * feedback
-                         + excitation * (.035f + pressure * .052f));
+        const float sustainedFeedback = .918f + p[(size_t) bore] * .052f + p[(size_t) bell] * .018f;
+        const float feedback = sustainedFeedback * (.82f + voice.envelope * .18f);
+        // The bore returns 92 to 99% of the wave, so a fixed drive would settle
+        // anywhere over a 16 dB range and saturate the most resonant ones.
+        // Driven by what the bore loses, a more resonant bore rings longer
+        // instead of louder and the harmonics stay the exciter's own.
+        const float boreDrive = jetOrReed ? (1.0f - sustainedFeedback) * (.45f + pressure * .55f)
+                                          : .035f + pressure * .052f;
+        const float next = std::tanh (voice.boreFilter * feedback + excitation * boreDrive);
         voice.delay[(size_t) voice.write] = next;
         if (++voice.write >= (int) voice.delay.size()) voice.write = 0;
 
         const float keyTransient = noise * p[(size_t) keyNoise]
             * juce::jlimit (0.0f, 1.0f, (0.14f - voice.envelope) * 7.15f) * .10f;
-        float wave = returning * .82f + excitation * .065f + turbulent * .35f + keyTransient;
+        // Audible air around the note: most on the flute, least on the clarinet.
+        // Brightness darkens it along with the tone.
+        static constexpr std::array<float, 5> airLevel {{ 2.6f, 1.4f, 2.6f, .35f, .35f }};
+        voice.air = jetOrReed ? voice.air + (turbulent - voice.air) * filterCoefficient : turbulent;
+        float wave = returning * .82f + excitation * .065f
+                   + voice.air * airLevel[(size_t) selectedModel] + keyTransient;
         voice.bodyLow += (wave - voice.bodyLow) * (.008f + p[(size_t) body] * .012f);
         voice.bodyHigh += (wave - voice.bodyHigh) * (.08f + p[(size_t) bell] * .12f);
         wave += p[(size_t) body] * (voice.bodyLow * .70f + (wave - voice.bodyHigh) * .24f);
@@ -596,7 +663,7 @@ namespace dishsoap
                 const double outputDb = outputValue->getDoubleAttribute ("value");
                 if (std::isfinite (modelIndex) && std::isfinite (outputDb))
                     outputValue->setAttribute ("value", juce::jlimit (-30.0, 6.0,
-                        outputDb - (double) modelLevelFor ((float) juce::jlimit (0.0, 4.0, modelIndex))));
+                        outputDb + (double) savedSurplusDb[(size_t) juce::jlimit (0.0, 4.0, modelIndex)]));
             }
             xml->setAttribute (modelLevelsAttribute, 1);
         }

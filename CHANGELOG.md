@@ -490,6 +490,16 @@ earlier test builds, which were never published.
 
 ### Fixed
 
+- Breath Engine's flute, clarinet and sax play the note you write. All 18 of
+  their programs were breath noise, a thump or the wrong harmonics, with almost
+  nothing at the written pitch: a steady breath built up in the modelled bore
+  until it could no longer ring, and the flute and sax damped the note instead
+  of feeding it. Each now has its own character: the flute is close to a pure
+  tone, the clarinet has odd harmonics, and the sax has all of them and gets
+  brighter the harder it is blown. Their programs are matched in loudness
+  again, Brightness now darkens their breath noise along with the tone, and
+  Brass and Hybrid have not changed. Projects that use the flute, clarinet or
+  sax will sound different, and some will need their level set again.
 - The Vocoder and Resonator follow the notes on their MIDI track. A plug-in
   before them emptied the notes on their way through the chain, so after any
   VST3 instrument the Vocoder stayed on its Drone Note and the Resonator on its
