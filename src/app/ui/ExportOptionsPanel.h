@@ -87,9 +87,12 @@ namespace dishsoap
             rateBox.setTooltip ("Render through the live engine, then convert with windowed-sinc resampling.");
 
             setupRow (stemGroupLabel, "Stems", stemGroupBox);
-            stemGroupBox.addItem ("Tracks with clips", 1);
+            stemGroupBox.addItem ("Tracks", 1);
             stemGroupBox.addItem ("Buses and returns", 2);
             stemGroupBox.addItem ("Tracks + buses/returns", 3);
+            stemGroupBox.setTooltip ("Tracks are those with clips, plus instruments that play without "
+                                     "them, such as a Beats pattern. An instrument track with no clips "
+                                     "and no sound is left out.");
             stemGroupBox.setSelectedId (1, juce::dontSendNotification);
             stemGroupLabel.setVisible (stems);
             stemGroupBox.setVisible (stems);

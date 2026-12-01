@@ -18,6 +18,7 @@
 #include "io/TakeRecorder.h"
 #include "io/ProjectMedia.h"
 #include "io/MixExporter.h"
+#include "io/StemSelection.h"
 #include "io/MidiExport.h"
 #include "io/MidiClockOutput.h"
 #include "io/AbletonLinkSync.h"

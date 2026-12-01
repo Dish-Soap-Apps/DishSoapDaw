@@ -11823,7 +11823,8 @@ namespace dishsoap
                                 task.resultSummary += "  +  " + result.companionFile.getFileName();
                         }
                         else
-                            task.resultSummary = String ((int) task.stems.size()) + " stem files written";
+                            task.resultSummary = String (result.stemsWritten)
+                                + (result.stemsWritten == 1 ? " stem file written" : " stem files written");
                     }
                     break;
                 }
@@ -12557,31 +12558,21 @@ namespace dishsoap
                 std::set<String> usedNames;
                 const auto projectName = projectFile != File()
                     ? projectFile.getFileNameWithoutExtension() : String ("Dish Soap");
-                const bool includeTracks = params.stemGroup != 1;
-                const bool includeBuses  = params.stemGroup != 0;
-                int idx = 0;
-                for (const auto track : model.tracks())
+                for (const auto& choice : chooseStems (model.tracks(), params.stemGroup))
                 {
-                    const auto kind = track[ids::kind].toString();
-                    const bool hasClips = track.getChildWithName (ids::Clips).getNumChildren() > 0;
-                    const bool sourceTrack = (kind == "audio" || kind == "midi") && hasClips;
-                    const bool busTrack = kind == "bus" || kind == "return";
-                    if ((includeTracks && sourceTrack) || (includeBuses && busTrack))
-                    {
-                        const auto kindLabel = kind == "midi" ? String ("MIDI")
-                                             : kind == "return" ? String ("Return")
-                                             : kind == "bus" ? String ("Bus") : String ("Audio");
-                        auto name = formatStemName (params.stemNameTemplate, projectName,
-                                                    track[ids::name].toString(), kindLabel,
-                                                    (int) stems.size() + 1);
-                        const auto original = name;
-                        for (int suffix = 2; usedNames.count (name.toLowerCase()) > 0; ++suffix)
-                            name = original + " (" + String (suffix) + ")";
-                        usedNames.insert (name.toLowerCase());
-                        stems.push_back ({ idx, folder.getChildFile (name + ext), busTrack,
-                                           track[ids::id].toString() });
-                    }
-                    ++idx;
+                    const auto kind = choice.track[ids::kind].toString();
+                    const auto kindLabel = kind == "midi" ? String ("MIDI")
+                                         : kind == "return" ? String ("Return")
+                                         : kind == "bus" ? String ("Bus") : String ("Audio");
+                    auto name = formatStemName (params.stemNameTemplate, projectName,
+                                                choice.track[ids::name].toString(), kindLabel,
+                                                (int) stems.size() + 1);
+                    const auto original = name;
+                    for (int suffix = 2; usedNames.count (name.toLowerCase()) > 0; ++suffix)
+                        name = original + " (" + String (suffix) + ")";
+                    usedNames.insert (name.toLowerCase());
+                    stems.push_back ({ choice.trackIndex, folder.getChildFile (name + ext), choice.bus,
+                                       choice.track[ids::id].toString(), choice.onlyIfAudible });
                 }
 
                 if (stems.empty())
@@ -12629,9 +12620,11 @@ namespace dishsoap
                 rebuildEngineState();
                 engine.seekSeconds (0.0);
 
-                statusLabel.setText (finished && ! job.didFail()
-                                         ? juce::String::fromUTF8 ("Exported stems → ") + folder.getFileName()
-                                         : "Stem export cancelled / failed.",
+                statusLabel.setText (! finished || job.didFail()
+                                         ? juce::String ("Stem export cancelled / failed.")
+                                     : job.getNumWritten() == 0
+                                         ? juce::String ("No stems written: every track was silent.")
+                                         : juce::String::fromUTF8 ("Exported stems → ") + folder.getFileName(),
                                      dontSendNotification);
             });
     }

@@ -35,6 +35,7 @@
 #include "model/VocalPitchEditorAccessibility.h"
 #include "model/VocalPitchEditorPointer.h"
 #include "io/MusicXml.h"
+#include "io/StemSelection.h"
 #include "io/MusicXmlProject.h"
 #include "io/ScorePdf.h"
 #include "io/VocalAnalysisCoordinator.h"
@@ -17205,4 +17206,49 @@ TEST_CASE ("Bug reports carry the version and system details, nothing personal",
     CHECK (juce::StringArray { "AppImage", "release archive", "built from source" }
                .contains (dishsoap::feedback::packageKind (
                    juce::File::getSpecialLocation (juce::File::currentExecutableFile))));
+}
+
+TEST_CASE ("Stem export includes instruments that can play without clips", "[export]")
+{
+    // A Beats track that plays its own pattern has no clips. It was left out,
+    // so the stems did not add up to the song.
+    ProjectModel model;
+    while (model.tracks().getNumChildren() > 0)
+        model.tracks().removeChild (0, nullptr);
+    const auto withClip = [] (juce::ValueTree track)
+    {
+        track.getOrCreateChildWithName (ids::Clips, nullptr).appendChild (juce::ValueTree (ids::Clip), nullptr);
+        return track;
+    };
+    const auto withInstrument = [&model] (juce::ValueTree track)
+    {
+        model.addPlugin (track, "<instrument/>", "Instrument", pluginslot::instrument);
+        return track;
+    };
+    withInstrument (model.addMidiTrack ("Beats pattern"));
+    withInstrument (withClip (model.addMidiTrack ("Bass")));
+    model.addMidiTrack ("No instrument");
+    auto off = withInstrument (model.addMidiTrack ("Switched off"));
+    model.setPluginEnabled (ProjectModel::getInstrument (off), false);
+    auto effectOnly = model.addMidiTrack ("Effect only");
+    model.addPlugin (effectOnly, "<effect/>", "Effect", pluginslot::audiofx);
+    model.addBusTrack ("Bus");
+    withInstrument (withClip (model.addMidiTrack ("Lead")));
+    model.addReturnTrack ("Reverb");
+
+    const auto names = [&model] (int group)
+    {
+        juce::StringArray result;
+        for (const auto& choice : chooseStems (model.tracks(), group))
+        {
+            CHECK (model.tracks().getChild (choice.trackIndex) == choice.track);
+            result.add (choice.track[ids::name].toString() + (choice.bus ? " [bus]" : "")
+                        + (choice.onlyIfAudible ? " [if audible]" : ""));
+        }
+        return result.joinIntoString (", ");
+    };
+    // Tracks with clips keep their numbers; those without come after them.
+    CHECK (names (0) == "Bass, Lead, Beats pattern [if audible]");
+    CHECK (names (1) == "Bus [bus], Reverb [bus]");
+    CHECK (names (2) == "Bass, Bus [bus], Lead, Reverb [bus], Beats pattern [if audible]");
 }

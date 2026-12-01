@@ -448,15 +448,31 @@ namespace dishsoap
         return false;
     }
 
+    // Whether to leave a rendered stem out. Only a track without clips can be,
+    // when it turned out to play nothing. A file already there is always
+    // replaced: an older export's sound must not pass for this one's.
+    inline bool leaveOutStem (bool onlyIfAudible, const juce::AudioBuffer<float>& audio,
+                              const juce::File& destination)
+    {
+        if (! onlyIfAudible || destination.existsAsFile())
+            return false;
+        const float silence = juce::Decibels::decibelsToGain (-90.0f);
+        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+            if (audio.getMagnitude (channel, 0, audio.getNumSamples()) >= silence)
+                return false;
+        return true;
+    }
+
     class StemExportJob : public juce::ThreadWithProgressWindow
     {
     public:
         struct Stem
         {
             Stem (int index, juce::File destination, bool directTap = false,
-                  juce::String stableTrackId = {})
+                  juce::String stableTrackId = {}, bool keepOnlyIfAudible = false)
                 : trackIndex (index), file (std::move (destination)),
-                  directTrackTap (directTap), trackId (std::move (stableTrackId))
+                  directTrackTap (directTap), trackId (std::move (stableTrackId)),
+                  onlyIfAudible (keepOnlyIfAudible)
             {}
 
             int trackIndex;
@@ -465,6 +481,7 @@ namespace dishsoap
             // Queued stems resolve this stable model id back to an index when
             // Run is pressed, so track reordering cannot bounce the wrong track.
             juce::String trackId;
+            bool onlyIfAudible = false;   // see leaveOutStem
         };
 
         StemExportJob (PlaybackEngine& eng, double rate, int block, double lengthSeconds,
@@ -503,6 +520,8 @@ namespace dishsoap
 
                 if (threadShouldExit()) break;
                 if (engine.didOfflineRenderFail()) { failed = true; break; }
+                if (leaveOutStem (stems[(size_t) i].onlyIfAudible, mix, stems[(size_t) i].file))
+                    continue;
                 const double writeRate = outRate > 0.0 ? outRate : sampleRate;
                 if (std::abs (writeRate - sampleRate) > 0.5)
                     mix = resampleBuffer (mix, sampleRate, writeRate);
@@ -510,12 +529,15 @@ namespace dishsoap
                      : flac ? writeFlac (mix, writeRate, stems[(size_t) i].file, bitDepth)
                             : writeWav  (mix, writeRate, stems[(size_t) i].file, bitDepth, dither)))
                     failed = true;
+                else
+                    ++written;
             }
 
             requestRebuild (-1, false);   // restore the full mix
         }
 
         bool didFail() const { return failed; }
+        int  getNumWritten() const { return written; }
 
     private:
         bool requestRebuild (int track, bool directTap)
@@ -528,6 +550,7 @@ namespace dishsoap
         double sampleRate;
         int    blockSize;
         double length;
+        int    written = 0;
         std::vector<Stem> stems;
         std::function<void (int, bool)> rebuild;
         double start;
@@ -600,6 +623,7 @@ namespace dishsoap
         bool completed = false;
         bool failed = false;
         double truePeakDb = -300.0;
+        int stemsWritten = 0;
         juce::File companionFile;
     };
 
@@ -731,12 +755,17 @@ namespace dishsoap
                             break;
                         }
 
-                        const double writeRate = task.params.outRate > 0.0
-                                                   ? task.params.outRate : sampleRate;
-                        if (std::abs (writeRate - sampleRate) > 0.5)
-                            mix = resampleBuffer (mix, sampleRate, writeRate);
-                        if (! writeBuffer (mix, writeRate, stem.file, task.params))
-                            result.failed = true;
+                        if (! leaveOutStem (stem.onlyIfAudible, mix, stem.file))
+                        {
+                            const double writeRate = task.params.outRate > 0.0
+                                                       ? task.params.outRate : sampleRate;
+                            if (std::abs (writeRate - sampleRate) > 0.5)
+                                mix = resampleBuffer (mix, sampleRate, writeRate);
+                            if (writeBuffer (mix, writeRate, stem.file, task.params))
+                                ++result.stemsWritten;
+                            else
+                                result.failed = true;
+                        }
                         ++completedPasses;
                         ++stemsCompleted;
                     }

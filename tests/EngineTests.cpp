@@ -396,6 +396,31 @@ TEST_CASE ("Startup notices bundled plug-ins the list has never scanned")
     CHECK_FALSE (PluginHost::hasUnlistedBundledPlugins (list, package.root.getChildFile ("missing")));
 }
 
+TEST_CASE ("A silent stem is left out only for a track without clips and never hides an older file", "[export]")
+{
+    juce::AudioBuffer<float> silent (2, 4800), quiet (2, 4800), rightOnly (2, 4800);
+    silent.clear();
+    quiet.clear();
+    rightOnly.clear();
+    for (int channel = 0; channel < 2; ++channel)
+        silent.setSample (channel, 100, 1.0e-6f);   // -120 dB: a decaying tail, not music
+    quiet.setSample (0, 4799, juce::Decibels::decibelsToGain (-80.0f));
+    rightOnly.setSample (1, 2400, 0.5f);
+
+    const juce::TemporaryFile output (".wav");
+    const auto file = output.getFile();
+    REQUIRE_FALSE (file.existsAsFile());
+    CHECK (leaveOutStem (true, silent, file));
+    CHECK_FALSE (leaveOutStem (true, quiet, file));
+    CHECK_FALSE (leaveOutStem (true, rightOnly, file));
+    // A track with clips always gets its file, so a muted part stays lined up.
+    CHECK_FALSE (leaveOutStem (false, silent, file));
+
+    // A stem from an earlier export must be replaced, not left behind.
+    REQUIRE (file.replaceWithText ("an older stem"));
+    CHECK_FALSE (leaveOutStem (true, silent, file));
+}
+
 TEST_CASE ("Export presets round-trip and sanitize malformed settings", "[export]")
 {
     ExportPreset master;

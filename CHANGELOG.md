@@ -506,6 +506,11 @@ earlier test builds, which were never published.
   Idle Harmony. Projects with either one on a MIDI track can sound different.
 - Guitar's "Chord: One-Finger Power" and "Chord: Clean Open Major" programs
   play chords from single notes. They loaded with Chord off.
+- Stem export includes instruments that play without clips, such as a Beats
+  track that uses only its own pattern, so the stems add up to the song. These
+  stems come after the others, and one that turns out to be silent is left out.
+  The export queue does the same, and the choice called "Tracks with clips" is
+  now "Tracks".
 - Dish Soap and Dish Soap Audio open on Linux when they are started at idle
   priority (the SCHED_IDLE policy). The system refused the threads they tried
   to create, so they froze while opening. Some desktops give that priority to
