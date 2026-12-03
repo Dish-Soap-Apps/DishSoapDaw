@@ -1869,7 +1869,7 @@ namespace dishsoap
         menu.addSubMenu ("Add send to...", addMenu, addMenu.getNumItems() > 0);
 
         // Manage existing sends.
-        constexpr int sendBase = 2000, perSend = 20;
+        static constexpr int sendBase = 2000, perSend = 20;
         auto sends = ProjectModel::getSends (track);
         for (int i = 0; i < sends.getNumChildren(); ++i)
         {

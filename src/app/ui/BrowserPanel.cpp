@@ -1334,7 +1334,7 @@ namespace dishsoap
 
     void BrowserPanel::resized()
     {
-        constexpr int control = theme::metrics::control, gap = 4, minimumFolderW = 64;
+        static constexpr int control = theme::metrics::control, gap = 4, minimumFolderW = 64;
         auto r = getLocalBounds().reduced (s::sm);
         const auto nextRow = [&r] { auto line = r.removeFromTop (control);
                                     r.removeFromTop (gap);
@@ -1355,7 +1355,7 @@ namespace dishsoap
                                             ShellTextButton::widthFor ("Unpin")) },
                 { &savedButton, juce::jmax (ShellTextButton::widthFor ("Saved"),
                                             ShellTextButton::widthFor (savedActiveLabel())) } };
-            const auto layOut = [gap] (Rectangle<int> row, const std::pair<ShellTextButton*, int>* first,
+            const auto layOut = [] (Rectangle<int> row, const std::pair<ShellTextButton*, int>* first,
                                        int count)
             {
                 int wanted = gap * (count - 1);

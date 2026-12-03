@@ -296,8 +296,12 @@ TEST_CASE ("Particle Sampler renders its bespoke particle observatory offscreen"
     CHECK (editor->getWidth() >= 920);
     CHECK (editor->getHeight() >= 650);
     juce::Image image (juce::Image::RGB, editor->getWidth(), editor->getHeight(), true);
-    juce::Graphics graphics (image);
-    editor->paintEntireComponent (graphics, true);
+    {
+        // End the Graphics before reading: on Windows the image is drawn with
+        // Direct2D and reads as blank while a Graphics is still drawing into it.
+        juce::Graphics graphics (image);
+        editor->paintEntireComponent (graphics, true);
+    }
     int brightPixels = 0;
     for (int y = 0; y < image.getHeight(); y += 8)
         for (int x = 0; x < image.getWidth(); x += 8)

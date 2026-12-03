@@ -88,8 +88,10 @@ namespace
         std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
         if (editor == nullptr) return false;
         juce::Image image (juce::Image::RGB, editor->getWidth(), editor->getHeight(), true);
-        juce::Graphics graphics (image);
-        editor->paintEntireComponent (graphics, true);
+        {
+            juce::Graphics graphics (image);   // ended before the image is saved (Direct2D)
+            editor->paintEntireComponent (graphics, true);
+        }
         file.getParentDirectory().createDirectory();
         file.deleteFile();
         std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());

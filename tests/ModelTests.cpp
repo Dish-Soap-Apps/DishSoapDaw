@@ -3513,7 +3513,7 @@ TEST_CASE ("Vocal editor view projects edited notes into a gated deterministic v
     CHECK (hit->noteId == 1);
     CHECK (hitTest (layout, -20.0, -20.0) == nullptr);
 
-    const Rectangle both { 640.0, 140.0, 120.0, 100.0 };
+    const vocal_editor_view::Rectangle both { 640.0, 140.0, 120.0, 100.0 };
     const auto lasso = notesInLasso (layout, both);
     REQUIRE (lasso.size() == 2);
     CHECK (lasso[0] == 1);
@@ -5168,13 +5168,17 @@ TEST_CASE ("Vocal editor painter renders deterministic gated scene layers",
 
     juce::Image first (juce::Image::ARGB, 680, 400, true);
     juce::Image repeated (juce::Image::ARGB, 680, 400, true);
-    juce::Graphics firstGraphics (first);
-    juce::Graphics repeatedGraphics (repeated);
     const juce::Rectangle<float> target { 20.0f, 20.0f, 640.0f, 360.0f };
-    const auto painted = paint (
-        firstGraphics, frame, target, theme::palettes::graphite);
-    const auto repeatedPaint = paint (
-        repeatedGraphics, frame, target, theme::palettes::graphite);
+    // Each Graphics ends before its image is read: on Windows the image is
+    // drawn with Direct2D and reads as blank while a Graphics is still open.
+    const auto painted = [&] {
+        juce::Graphics graphics (first);
+        return paint (graphics, frame, target, theme::palettes::graphite);
+    }();
+    const auto repeatedPaint = [&] {
+        juce::Graphics graphics (repeated);
+        return paint (graphics, frame, target, theme::palettes::graphite);
+    }();
     REQUIRE (painted.ok());
     REQUIRE (repeatedPaint.ok());
     CHECK (painted.gridLines == frame.scene.pitchGrid.size()
@@ -5200,9 +5204,11 @@ TEST_CASE ("Vocal editor painter renders deterministic gated scene layers",
     CHECK (repeatedDifferences == 0);
 
     juce::Image safe (juce::Image::ARGB, 680, 400, true);
-    juce::Graphics safeGraphics (safe);
-    const auto safePaint = paint (safeGraphics, frame, target,
-        theme::palettes::graphite, { true, false });
+    const auto safePaint = [&] {
+        juce::Graphics graphics (safe);
+        return paint (graphics, frame, target,
+            theme::palettes::graphite, { true, false });
+    }();
     REQUIRE (safePaint.ok());
     CHECK (safePaint.labels == 0);
     size_t safeDifferences = 0;
@@ -5244,14 +5250,17 @@ TEST_CASE ("Vocal editor painter rejects invalid frames before touching pixels",
     vocal_editor_frame::Frame invalidFrame;
     invalidFrame.invalid = true;
     juce::Image image (juce::Image::ARGB, 64, 64, true);
-    juce::Graphics graphics (image);
-    const auto rejected = paint (
-        graphics, invalidFrame, { 0.0f, 0.0f, 64.0f, 64.0f });
+    const auto rejected = [&] {
+        juce::Graphics graphics (image);   // ended before the image is read (Direct2D)
+        return paint (graphics, invalidFrame, { 0.0f, 0.0f, 64.0f, 64.0f });
+    }();
     REQUIRE_FALSE (rejected.ok());
     CHECK_FALSE (rejected.error.empty());
     CHECK (image.getPixelAt (32, 32).isTransparent());
-    const auto badBounds = paint (
-        graphics, {}, { 0.0f, 0.0f, 0.0f, 64.0f });
+    const auto badBounds = [&] {
+        juce::Graphics graphics (image);
+        return paint (graphics, {}, { 0.0f, 0.0f, 0.0f, 64.0f });
+    }();
     CHECK_FALSE (badBounds.ok());
     CHECK (image.getPixelAt (32, 32).isTransparent());
 }
@@ -5309,14 +5318,21 @@ TEST_CASE ("Vocal editor overlay projects transient interaction without mutation
     CHECK (overlay.description.find ("lasso") != std::string::npos);
 
     juce::Image image (juce::Image::ARGB, 640, 360, true);
-    juce::Graphics graphics (image);
-    const auto basePaint = vocal_editor_painter::paint (
-        graphics, frame, { 0.0f, 0.0f, 640.0f, 360.0f },
-        theme::palettes::graphite, { false, false });
+    // Each Graphics ends before the image is read or copied: on Windows the
+    // image is drawn with Direct2D and reads as blank while one is open.
+    const auto basePaint = [&] {
+        juce::Graphics graphics (image);
+        return vocal_editor_painter::paint (
+            graphics, frame, { 0.0f, 0.0f, 640.0f, 360.0f },
+            theme::palettes::graphite, { false, false });
+    }();
     REQUIRE (basePaint.ok());
     const auto beforeOverlay = image.createCopy();
-    const auto overlayPaint = vocal_editor_painter::paintOverlay (
-        graphics, frame, overlay, { 0.0f, 0.0f, 640.0f, 360.0f });
+    const auto overlayPaint = [&] {
+        juce::Graphics graphics (image);
+        return vocal_editor_painter::paintOverlay (
+            graphics, frame, overlay, { 0.0f, 0.0f, 640.0f, 360.0f });
+    }();
     REQUIRE (overlayPaint.ok());
     CHECK (overlayPaint.notes == 2);
     CHECK (overlayPaint.selectionOutlines == 1);

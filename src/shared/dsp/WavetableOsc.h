@@ -99,8 +99,8 @@ namespace dishsoap::dsp
         static const std::vector<Wavetable> tables = []
         {
             using Amps = std::array<std::vector<float>, Wavetable::numFrames>;
-            constexpr int H = Wavetable::maxHarm;
-            constexpr int F = Wavetable::numFrames;
+            static constexpr int H = Wavetable::maxHarm;
+            static constexpr int F = Wavetable::numFrames;
 
             auto zeros = [] { return std::vector<float> ((size_t) H, 0.0f); };
 

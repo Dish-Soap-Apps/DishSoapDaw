@@ -43,8 +43,8 @@ namespace dishsoap::vocal_project
             || ! std::isfinite (sampleRate)
             || sampleRate < 8000.0 || sampleRate > 768000.0)
             return {};
-        constexpr std::uint64_t offset = 1469598103934665603ull;
-        constexpr std::uint64_t prime = 1099511628211ull;
+        static constexpr std::uint64_t offset = 1469598103934665603ull;
+        static constexpr std::uint64_t prime = 1099511628211ull;
         std::uint64_t hash = offset;
         const auto addByte = [&hash] (std::uint8_t byte)
         {

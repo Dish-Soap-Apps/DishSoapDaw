@@ -330,16 +330,24 @@ TEST_CASE ("Bundled plugin cache follows a relocated package and drops path dupl
     const auto currentDuck = bundled.getChildFile ("Dish Soap Duck.vst3");
     REQUIRE (currentDuck.createDirectory().wasOk());
 
+    // Where earlier launches found the Duck: an old AppImage mount on Linux, a
+    // moved download elsewhere. Made from a real folder so the paths are
+    // absolute on every system (Windows does not count "/tmp/..." as absolute).
+    const auto earlierPackage = [&] (const char* mount)
+    {
+        return package.root.getSiblingFile (mount).getChildFile ("usr").getChildFile ("bin")
+            .getChildFile ("VST3").getChildFile ("Dish Soap Duck.vst3").getFullPathName();
+    };
+
     juce::PluginDescription staleDuck;
     staleDuck.name = "Dish Soap Duck";
     staleDuck.manufacturerName = "Dish Soap";
     staleDuck.pluginFormatName = "VST3";
     staleDuck.uniqueId = 0x4455434b;
-    staleDuck.fileOrIdentifier = "/tmp/.mount_DishOld/usr/bin/VST3/Dish Soap Duck.vst3";
+    staleDuck.fileOrIdentifier = earlierPackage (".mount_DishOld");
 
     auto duplicateDuck = staleDuck;
-    duplicateDuck.fileOrIdentifier
-        = "/tmp/.mount_DishNew/usr/bin/VST3/Dish Soap Duck.vst3";
+    duplicateDuck.fileOrIdentifier = earlierPackage (".mount_DishNew");
 
     juce::PluginDescription thirdParty;
     thirdParty.name = "Outside Compressor";

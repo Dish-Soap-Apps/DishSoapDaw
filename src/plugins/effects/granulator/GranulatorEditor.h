@@ -292,7 +292,7 @@ namespace dishsoap
             static const juce::Colour grainColour (0xff65F4CF), reversedColour (0xffFF78BA);
             static constexpr float lowDb = -48.0f, memorySeconds = 8.0f;
             constexpr int scaleWidth = 30;
-            constexpr int columns = GranulatorProcessor::memoryColumns;
+            static constexpr int columns = GranulatorProcessor::memoryColumns;
 
             const bool frozen = proc.uiFrozen.load (std::memory_order_relaxed);
             const float filled = juce::jlimit (0.0f, 1.0f, proc.uiMemoryFill.load (std::memory_order_relaxed));

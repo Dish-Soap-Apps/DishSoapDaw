@@ -4107,7 +4107,7 @@ namespace dishsoap
         const auto mainOnScreen = localAreaToGlobal (getLocalBounds());
         const int width  = index == 2 ? 760 : 900;
         const int height = index == 0 ? 430 : 620;
-        const auto fallback = Rectangle<int> (width, height).withCentre (mainOnScreen.getCentre())
+        const auto fallback = juce::Rectangle<int> (width, height).withCentre (mainOnScreen.getCentre())
             .translated (index * 26, index * 22);
 
         auto window = std::make_unique<DetachedDockWindow> (
@@ -12724,7 +12724,7 @@ namespace dishsoap
         // With a clip selected, its commands are listed too. They come from the
         // same menu the right-click and the selection bar use; their ids are
         // moved clear of the main menu's.
-        constexpr int clipCommandBase = 10000;
+        static constexpr int clipCommandBase = 10000;
         if (const auto clip = timeline.primarySelectedClip(); clip.isValid())
         {
             auto menu = timeline.buildClipMenu (clip);
