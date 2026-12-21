@@ -19,11 +19,13 @@ namespace dishsoap
               state (processorToUse.apvts), scope (processorToUse)
         {
             setTitle ("Dish Soap Circuit");
-            setDescription ("A circuit-bendable synthesiser with eight assignable Mystery knobs");
+            setDescription ("A circuit-bent toy keyboard and modular bend playground with eight assignable Mystery knobs");
             setLookAndFeel (&look);
 
+            setupChoice (toyVoiceBox, "toyvoice", toyVoiceAttachment, "Toy voice engine");
             setupChoice (oscillator1, "osc1", oscillator1Attachment, "Oscillator 1 waveform");
             setupChoice (oscillator2, "osc2", oscillator2Attachment, "Oscillator 2 waveform");
+            toyVoiceBox.setTooltip ("Toy keyboard sound source: Classic Dual, Kitty Meow, Toy Piano, Cheap FM, Plastic Organ, Speak & Bend, or Toy Brass.");
 
             addKnobs (coreKnobs, {
                 { "tune", "DETUNE" }, { "oscmix", "BLEND" },
@@ -38,6 +40,8 @@ namespace dishsoap
                 { "sag", "VOLTAGE SAG" }, { "jitter", "CLOCK JITTER" },
                 { "bits", "DATA ROT" }, { "contact", "LOOSE CONTACT" },
                 { "feedback", "FEEDBACK" }, { "fold", "WAVE FOLD" },
+                { "clock", "CLOCK STARVE" }, { "pinbend", "PIN SHORT" },
+                { "stutter", "LOOP FREEZE" }, { "speaker", "TOY SPEAKER" },
                 { "lforate", "LFO RATE" }
             }, amber);
 
@@ -59,6 +63,12 @@ namespace dishsoap
             }
 
             addAndMakeVisible (scope);
+            touchPad = std::make_unique<BodyContactPad> (state, [this] { return latchTouch.getToggleState(); });
+            addAndMakeVisible (*touchPad);
+            configureActionButton (latchTouch, "LATCH",
+                "Latch: holds your finger position on the Body Contact PCB pad after releasing the mouse");
+            latchTouch.setClickingTogglesState (true);
+            addAndMakeVisible (latchTouch);
             configureActionButton (rewire, "REWIRE",
                 "Rewire: gives all eight routes below a new random source, target and amount. The knobs are left alone");
             configureActionButton (mutate, "MUTATE",
@@ -111,6 +121,10 @@ namespace dishsoap
             bendKnobs[3]->setTooltip ("Loose contact: the sound sputters and drops out");
             bendKnobs[4]->setTooltip ("Feedback: feeds the output back in, for grit and squeal");
             bendKnobs[5]->setTooltip ("Wave fold: folds the wave over itself, for metallic overtones");
+            bendKnobs[6]->setTooltip ("Clock starve: drops the master DAC sample clock for glassy metallic aliasing chimes");
+            bendKnobs[7]->setTooltip ("Pin short: cross-wires 8-bit data pins with bitwise XOR against oscillator 2");
+            bendKnobs[8]->setTooltip ("Loop freeze: shorts ROM address lines to lock a live repeating glitch micro-loop");
+            bendKnobs[9]->setTooltip ("Toy speaker: resonant 2-inch plastic toy speaker coloration");
             bendKnobs.back()->setTooltip ("LFO rate: how fast the LFO route source moves. Applies when a route below "
                                           "has LFO as its source, a target, and an amount away from zero");
             for (int index = 0; index < 8; ++index)
@@ -120,7 +134,7 @@ namespace dishsoap
             updateActive();
 
             setResizable (false, false);
-            setSize (1100, 806);
+            setSize (1180, 806);
             startTimerHz (30);
         }
 
@@ -181,9 +195,9 @@ namespace dishsoap
             graphics.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
             graphics.drawText ("SIGNAL", lampBounds.withTrimmedTop (20), juce::Justification::centred);
 
-            drawCard (graphics, coreBounds, "OSCILLATORS, FILTER AND ENVELOPE", darkTeal, PanelStyle::metal);
-            drawCard (graphics, bendBounds, "CIRCUIT FAULTS AND LFO", amber.darker (0.25f), PanelStyle::metal);
-            drawCard (graphics, scopeBounds, "OUTPUT", phosphor, PanelStyle::monitor);
+            drawCard (graphics, coreBounds, "TOY VOICE, OSCILLATORS, FILTER AND ENVELOPE", darkTeal, PanelStyle::metal);
+            drawCard (graphics, bendBounds, "HARDWARE CIRCUIT BENDS AND LFO", amber.darker (0.25f), PanelStyle::metal);
+            drawCard (graphics, scopeBounds, "SCOPE & BODY CONTACT", phosphor, PanelStyle::monitor);
             drawCard (graphics, macroBounds, "MYSTERY KNOBS: EACH MOVES WHAT A ROUTE BELOW SENDS IT TO",
                       mutedRed, PanelStyle::metal);
             drawCard (graphics, routeBounds, "ROUTES: SOURCE  >  TARGET,  AMOUNT",
@@ -242,9 +256,9 @@ namespace dishsoap
             body.reduce (12, 8);
 
             auto top = body.removeFromTop (258);
-            coreBounds = top.removeFromLeft (420);
+            coreBounds = top.removeFromLeft (430);
             top.removeFromLeft (10);
-            bendBounds = top.removeFromLeft (380);
+            bendBounds = top.removeFromLeft (456);
             top.removeFromLeft (10);
             scopeBounds = top;
 
@@ -255,16 +269,25 @@ namespace dishsoap
 
             auto core = coreBounds.reduced (11, 25);
             auto selectors = core.removeFromTop (38);
-            oscillator1.setBounds (selectors.removeFromLeft (selectors.getWidth() / 2).reduced (3, 1));
-            oscillator2.setBounds (selectors.reduced (3, 1));
+            const int selW = selectors.getWidth() / 3;
+            toyVoiceBox.setBounds (selectors.removeFromLeft (selW + 14).reduced (2, 1));
+            oscillator1.setBounds (selectors.removeFromLeft (selW - 7).reduced (2, 1));
+            oscillator2.setBounds (selectors.reduced (2, 1));
             core.removeFromTop (4);
             layoutGrid (coreKnobs, core, 6, 2);
 
-            auto bend = bendBounds.reduced (11, 25);
-            layoutGrid (bendKnobs, bend, 4, 2);
-            shortNoteBounds = { bend.getX() + 3 * (bend.getWidth() / 4), bend.getY() + bend.getHeight() / 2,
-                                bend.getWidth() / 4, bend.getHeight() / 2 };
-            scope.setBounds (scopeBounds.reduced (10, 26));
+            auto bend = bendBounds.reduced (10, 25);
+            layoutGrid (bendKnobs, bend, 6, 2);
+            shortNoteBounds = { bend.getX() + 5 * (bend.getWidth() / 6), bend.getY() + bend.getHeight() / 2,
+                                bend.getWidth() / 6, bend.getHeight() / 2 };
+
+            auto monitor = scopeBounds.reduced (10, 24);
+            scope.setBounds (monitor.removeFromTop (108));
+            monitor.removeFromTop (6);
+            auto latchArea = monitor.removeFromRight (52);
+            latchTouch.setBounds (latchArea.withSizeKeepingCentre (48, pui::knobgrid::control));
+            monitor.removeFromRight (4);
+            touchPad->setBounds (monitor);
 
             auto macros = macroBounds.reduced (10, 24);
             const int macroWidth = macros.getWidth() / 8;
@@ -700,6 +723,92 @@ namespace dishsoap
             CircuitProcessor& processor;
         };
 
+        // Interactive brass PCB finger-contact pad: drag X for Clock Starve / Formant
+        // bend and Y for Pin Short (XOR) / Loop Freeze. Springs back on release unless
+        // Latch is enabled.
+        class BodyContactPad final : public juce::Component,
+                                     public juce::SettableTooltipClient
+        {
+        public:
+            BodyContactPad (juce::AudioProcessorValueTreeState& s, std::function<bool()> isLatched)
+                : state (s), latched (std::move (isLatched))
+            {
+                paramX = state.getParameter ("touchx");
+                paramY = state.getParameter ("touchy");
+                setTooltip ("Body Contact PCB Pad: drag your finger across the brass traces to bend "
+                            "Clock Starve / Formant (X) and Pin Short / Loop Freeze (Y) live.");
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                auto r = getLocalBounds().toFloat();
+                g.setGradientFill ({ boardHi, r.getX(), r.getY(), board.darker (0.25f), r.getRight(), r.getBottom(), false });
+                g.fillRoundedRectangle (r, 6.0f);
+                g.setColour (brass.withAlpha (0.72f));
+                g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.2f);
+
+                // Exposed brass PCB touch-finger traces.
+                auto inner = r.reduced (6.0f, 16.0f);
+                g.setColour (brass.withAlpha (0.28f));
+                for (int i = 0; i < 6; ++i)
+                {
+                    const float y = inner.getY() + inner.getHeight() * (float) i / 5.0f;
+                    g.drawHorizontalLine ((int) y, inner.getX(), inner.getRight());
+                    g.fillEllipse (inner.getX() - 2.0f, y - 2.0f, 4.0f, 4.0f);
+                    g.fillEllipse (inner.getRight() - 2.0f, y - 2.0f, 4.0f, 4.0f);
+                }
+
+                const float vx = state.getRawParameterValue ("touchx")->load();
+                const float vy = state.getRawParameterValue ("touchy")->load();
+                const float px = r.getX() + 8.0f + vx * (r.getWidth() - 16.0f);
+                const float py = r.getBottom() - 8.0f - vy * (r.getHeight() - 16.0f);
+                const bool active = vx > 0.005f || vy > 0.005f;
+                g.setColour ((active ? amber : phosphor).withAlpha (active ? 0.32f : 0.14f));
+                g.fillEllipse (px - 10.0f, py - 10.0f, 20.0f, 20.0f);
+                g.setColour (active ? amber : brass);
+                g.fillEllipse (px - 4.0f, py - 4.0f, 8.0f, 8.0f);
+
+                g.setColour (agedPaper.withAlpha (0.85f));
+                g.setFont (juce::FontOptions (9.5f).withStyle ("Bold"));
+                g.drawText ("BODY CONTACT (X:CLK  Y:PIN)", r.toNearestInt().removeFromTop (14).reduced (4, 0),
+                            juce::Justification::centredLeft);
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (paramX != nullptr) paramX->beginChangeGesture();
+                if (paramY != nullptr) paramY->beginChangeGesture();
+                updateFromMouse (e);
+            }
+            void mouseDrag (const juce::MouseEvent& e) override { updateFromMouse (e); }
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (! (latched && latched()))
+                {
+                    if (paramX != nullptr) paramX->setValueNotifyingHost (0.0f);
+                    if (paramY != nullptr) paramY->setValueNotifyingHost (0.0f);
+                }
+                if (paramX != nullptr) paramX->endChangeGesture();
+                if (paramY != nullptr) paramY->endChangeGesture();
+                repaint();
+            }
+
+        private:
+            void updateFromMouse (const juce::MouseEvent& e)
+            {
+                const float nx = juce::jlimit (0.0f, 1.0f, e.position.x / juce::jmax (1.0f, (float) getWidth()));
+                const float ny = juce::jlimit (0.0f, 1.0f, 1.0f - e.position.y / juce::jmax (1.0f, (float) getHeight()));
+                if (paramX != nullptr) paramX->setValueNotifyingHost (nx);
+                if (paramY != nullptr) paramY->setValueNotifyingHost (ny);
+                repaint();
+            }
+
+            juce::AudioProcessorValueTreeState& state;
+            std::function<bool()> latched;
+            juce::RangedAudioParameter* paramX = nullptr;
+            juce::RangedAudioParameter* paramY = nullptr;
+        };
+
         void setupChoice (juce::ComboBox& box, const char* id,
                           std::unique_ptr<ComboAttachment>& attachment,
                           const juce::String& title)
@@ -831,6 +940,8 @@ namespace dishsoap
 
             for (auto& route : routes)
                 route->pull();
+            if (touchPad != nullptr)
+                touchPad->repaint();
             updateActive();
         }
 
@@ -867,12 +978,14 @@ namespace dishsoap
             }
         };
         CircuitLook look;
-        juce::ComboBox oscillator1, oscillator2;
-        std::unique_ptr<ComboAttachment> oscillator1Attachment, oscillator2Attachment;
+        juce::ComboBox toyVoiceBox, oscillator1, oscillator2;
+        std::unique_ptr<ComboAttachment> toyVoiceAttachment, oscillator1Attachment, oscillator2Attachment;
         std::vector<std::unique_ptr<Knob>> coreKnobs, bendKnobs;
         std::array<std::unique_ptr<Knob>, 8> macroKnobs;
         std::array<std::unique_ptr<RouteRow>, 8> routes;
         SignalScope scope;
+        std::unique_ptr<BodyContactPad> touchPad;
+        juce::TextButton latchTouch;
         juce::TextButton rewire, mutate, undoMutation, shortCircuit;
         std::unique_ptr<ButtonAttachment> shortAttachment;
         juce::Rectangle<int> coreBounds, bendBounds, scopeBounds, macroBounds, routeBounds, lampBounds;

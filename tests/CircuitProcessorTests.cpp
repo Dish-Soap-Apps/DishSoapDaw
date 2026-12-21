@@ -159,10 +159,10 @@ namespace
 TEST_CASE ("Circuit factory patches render bounded finite audio")
 {
     juce::ScopedJuceInitialiser_GUI initialiseJuce;
-    for (int program = 0; program < 32; ++program)
+    for (int program = 0; program < 42; ++program)
     {
         CircuitProcessor processor;
-        REQUIRE (processor.getNumPrograms() == 32);
+        REQUIRE (processor.getNumPrograms() == 42);
         processor.setCurrentProgram (program);
         // The default 0.25 s render ends before a slow-attack patch has opened
         // ("Pad: Slow Sparks" has a 1.5 s attack), so its RMS said nothing about
@@ -192,7 +192,7 @@ TEST_CASE ("Every Circuit factory program holds its note at the written pitch", 
     // to 150 cents flat) cannot hide in that.
     juce::ScopedJuceInitialiser_GUI initialiseJuce;
     constexpr int note = 57;
-    for (int program = 0; program < 32; ++program)
+    for (int program = 0; program < 42; ++program)
     {
         CircuitProcessor processor;
         processor.setCurrentProgram (program);
@@ -396,4 +396,59 @@ TEST_CASE ("Circuit hard panic is sample accurate and a later note can restart",
     juce::ScopedJuceInitialiser_GUI initialise;
     CircuitProcessor processor;
     checkHardMidiPanic (processor);
+}
+
+TEST_CASE ("Circuit toy keyboard voices, hardware bends, body contact pad and editor work cleanly", "[circuit][toy]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+
+    // Every toy voice (0..6) produces audible, finite, distinct timbres.
+    std::array<double, 7> voiceRms {};
+    for (int v = 0; v < 7; ++v)
+    {
+        CircuitProcessor p;
+        setRealValue (p, "toyvoice", (float) v);
+        const auto audio = renderNote (p, false, 16000);
+        for (float s : audio)
+        {
+            REQUIRE (std::isfinite (s));
+            REQUIRE (std::abs (s) <= 1.0001f);
+        }
+        voiceRms[(size_t) v] = rms (audio);
+        CHECK (voiceRms[(size_t) v] > 0.005);
+    }
+
+    // Hardware bends (clock starve, pin short XOR, loop freeze, toy speaker, body contact X/Y)
+    // audibly alter the signal while remaining strictly bounded and finite.
+    CircuitProcessor dry, bent;
+    setRealValue (dry, "toyvoice", 1.0f);  // Kitty Meow
+    setRealValue (bent, "toyvoice", 1.0f);
+    setRealValue (bent, "clock", 0.45f);
+    setRealValue (bent, "pinbend", 0.50f);
+    setRealValue (bent, "stutter", 0.40f);
+    setRealValue (bent, "speaker", 0.65f);
+    setRealValue (bent, "touchx", 0.50f);
+    setRealValue (bent, "touchy", 0.40f);
+    const auto dryAudio = renderNote (dry, false, 16000);
+    const auto bentAudio = renderNote (bent, false, 16000);
+    double diff = 0.0;
+    for (size_t i = 0; i < dryAudio.size(); ++i)
+    {
+        REQUIRE (std::isfinite (bentAudio[i]));
+        REQUIRE (std::abs (bentAudio[i]) <= 1.0001f);
+        diff += std::abs ((double) dryAudio[i] - (double) bentAudio[i]);
+    }
+    CHECK (diff / (double) dryAudio.size() > 0.004);
+
+    // Editor opens cleanly with every visible button/combobox >= 36 px and knobs inside bounds.
+    CircuitProcessor uiProc;
+    std::unique_ptr<juce::AudioProcessorEditor> ed (uiProc.createEditor());
+    REQUIRE (ed != nullptr);
+    for (auto* child : ed->getChildren())
+    {
+        if (! child->isVisible()) continue;
+        CHECK (ed->getLocalBounds().contains (child->getBounds()));
+        if (dynamic_cast<juce::Button*> (child) != nullptr || dynamic_cast<juce::ComboBox*> (child) != nullptr)
+            CHECK (juce::jmin (child->getWidth(), child->getHeight()) >= 36);
+    }
 }

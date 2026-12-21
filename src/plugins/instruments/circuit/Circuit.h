@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/PluginBase.h"
+#include "dsp/Biquad.h"
 #include "dsp/Oscillator.h"
 #include "dsp/StateVariableFilter.h"
 #include "dsp/VoiceExpression.h"
@@ -8,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 namespace dishsoap
 {
@@ -56,6 +58,17 @@ namespace dishsoap
 
         std::array<float, 8> macros {};
         std::array<CircuitRoute, 8> routes {};
+
+        // Appended toy-keyboard voice & true hardware circuit-bending parameters
+        // (all default to 0 so every legacy preset recalls bit-identically).
+        int   toyVoice = 0;         // 0 Classic Dual, 1 Kitty Meow, 2 Toy Piano, 3 Cheap FM,
+                                    // 4 Plastic Organ, 5 Speak & Bend, 6 Toy Brass
+        float clockStarve = 0.0f;   // 0..1 DAC sample-and-hold master clock underclocking
+        float pinBend     = 0.0f;   // 0..1 8-bit ROM data-bus XOR pin cross-wiring
+        float stutter     = 0.0f;   // 0..1 ROM address-line micro-loop freeze
+        float speaker     = 0.0f;   // 0..1 2-inch plastic toy speaker resonance
+        float touchX      = 0.0f;   // 0..1 body-contact PCB pad X (clock/formant bend)
+        float touchY      = 0.0f;   // 0..1 body-contact PCB pad Y (pin-short/loop-freeze bend)
     };
 
     // For the editor's route meters: what the modulation sources of the
@@ -117,6 +130,17 @@ namespace dishsoap
         dsp::VoiceExpressionState expression;
         dsp::Oscillator osc1, osc2;
         dsp::StateVariableFilter filter;
+        // Toy-keyboard voice state (formant resonators, FM/organ/tine phases).
+        dsp::Biquad formant1, formant2, formant3;
+        double toyPhase1 = 0.0, toyPhase2 = 0.0, toyPhase3 = 0.0;
+        double noteAgeSec = 0.0;
+        // Hardware circuit-bend state (master clock S&H, ROM stutter buffer, toy speaker).
+        double clockPhase = 0.0;
+        float  clockHeld = 0.0f;
+        std::vector<float> stutterBuf;
+        int    stutterWrite = 0, stutterRead = 0, stutterLen = 512, stutterValid = 0;
+        bool   stutterLatched = false;
+        dsp::Biquad spkHp, spkBox, spkPiezo, spkLp;
         juce::ADSR envelope;
         std::uint32_t randomState = 0x6d2b79f5u;
         int randomCountdown = 0;
