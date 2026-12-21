@@ -30,6 +30,9 @@ namespace dishsoap
 
             common.push_back (std::make_unique<Knob> (parameters, "tone", "TONE", pui::accent2));
             common.push_back (std::make_unique<Knob> (parameters, "width", "WIDTH", pui::accent));
+            common.push_back (std::make_unique<Knob> (parameters, "drive", "WARMTH", pui::warn));
+            common.push_back (std::make_unique<Knob> (parameters, "fxchorus", "CHORUS", pui::accent));
+            common.push_back (std::make_unique<Knob> (parameters, "room", "ROOM", pui::accent2));
             common.push_back (std::make_unique<Knob> (parameters, "level", "OUTPUT", juce::Colour (0xff54E6A5)));
             for (auto& control : common) addAndMakeVisible (*control);
 
@@ -59,6 +62,9 @@ namespace dishsoap
             addAndMakeVisible (rotaryDisplay);
 
             common[1]->setTooltip ("Stereo width of the FM engine. Applies when Engine is FM; the tonewheel engine is mono into its rotary cabinet");
+            common[2]->setTooltip ("Analog preamp warmth and subtle tube saturation.");
+            common[3]->setTooltip ("Built-in stereo ensemble chorus for wide lush electric pianos and bells.");
+            common[4]->setTooltip ("Built-in studio room reverb.");
             feedback->setTooltip ("Feedback on operator 6. Applies when operator 6 reaches the output: its Index (its Level in Additive) and the operators it feeds are above zero");
             percussionHarmonic.setTooltip ("Percussion harmonic: applies when Percussion is above zero");
             algorithm.setTooltip ("How the six operators are connected: which ones modulate others and which are heard");

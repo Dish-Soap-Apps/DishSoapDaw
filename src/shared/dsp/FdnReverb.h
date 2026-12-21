@@ -78,6 +78,24 @@ namespace dishsoap::dsp
         }
         void setFreeze (bool f)              { frozen = f; }
 
+        void reset() noexcept
+        {
+            for (int i = 0; i < N; ++i)
+            {
+                lines[i].reset();
+                lp[i] = 0.0f;
+            }
+            for (auto& ap : aps)
+            {
+                std::fill (ap.buf.begin(), ap.buf.end(), 0.0f);
+                ap.pos = 0;
+            }
+            pre.reset();
+            hpL.reset();
+            hpR.reset();
+            modPhase = { 0.0, 0.33, 0.66 };
+        }
+
         void process (float& l, float& r) noexcept
         {
             if (dirty) refresh();

@@ -1,7 +1,10 @@
 #pragma once
 
 #include "core/PluginBase.h"
+#include "dsp/AntialiasedNonlinearity.h"
+#include "dsp/FdnReverb.h"
 #include "dsp/KeyboardModels.h"
+#include "dsp/StereoChorus.h"
 #include "dsp/VoiceExpression.h"
 
 #include <array>
@@ -22,6 +25,8 @@ namespace dishsoap
         int percussionHarmonic = 1, rotaryMode = 1;
         float rotaryMix = 1.0f;
         float tone = 15000.0f, width = 0.4f, levelOut = 0.72f;
+        // Appended studio finishing FX (default 0 = bit-identical legacy recall).
+        float drive = 0.0f, fxChorus = 0.0f, room = 0.0f;
     };
 
     class KeysVoice final : public juce::SynthesiserVoice
@@ -84,6 +89,11 @@ namespace dishsoap
         std::array<juce::SynthesiserVoice*, 16> voices {};
         KeysParams params;
         dsp::keys::RotarySpeaker rotary;
+        std::array<dsp::AntialiasedTanh, 2> driveSat {};
+        bool driveWasActive = false;
+        dsp::StereoChorus stereoChorus;
+        dsp::FdnReverb roomVerb;
+        bool roomWasActive = false;
         std::array<float, 2> toneState {};
         double hostRate = 48000.0;
         int previousEngine = -1;

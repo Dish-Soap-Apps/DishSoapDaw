@@ -174,6 +174,13 @@ namespace dishsoap
                     NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.4f));
         result.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Output",
                     NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.206f));
+        // Appended finishing FX stage (preserving all legacy parameter indices).
+        result.add (std::make_unique<AudioParameterFloat> (ParameterID { "drive", 1 }, "Warmth",
+                    NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
+        result.add (std::make_unique<AudioParameterFloat> (ParameterID { "fxchorus", 1 }, "Stereo Chorus",
+                    NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
+        result.add (std::make_unique<AudioParameterFloat> (ParameterID { "room", 1 }, "Room",
+                    NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
         return result;
     }
 
@@ -233,6 +240,14 @@ namespace dishsoap
         auto rubber = dsp::keys::bassPatch(); rubber.index[1] = 3.8f; rubber.feedback = 0.24f;
         auto electricBass = dsp::keys::bassPatch(); electricBass.ratio[1] = 2.0f; electricBass.index[1] = 1.5f;
 
+        auto withFx = [] (FactoryPreset p, float drv, float cho, float rm)
+        {
+            p.values.push_back ({ "drive", drv });
+            p.values.push_back ({ "fxchorus", cho });
+            p.values.push_back ({ "room", rm });
+            return p;
+        };
+
         // Output is calibrated like the other instrument banks: every program
         // plays its KeysAuditionRender --all-presets phrase at Init's level,
         // -22.9 dBFS RMS, and Init sits on the shared -12 dBFS peak reference
@@ -258,9 +273,14 @@ namespace dishsoap
             organPreset ("Organ: Percussive Trio", { 0,0,.82f,.32f,0,.12f,0,0,0 }, .20f,.72f,.12f,1,16000,.357f),
             organPreset ("Organ: Theatre Wide", { .65f,.22f,.86f,.58f,.30f,.46f,.26f,.16f,.22f }, .14f,.08f,.55f,1,13500,.413f),
             organPreset ("Organ: Chapel Stop", { .85f,.14f,.9f,.38f,.12f,.20f,.08f,0,.05f }, .05f,0,.08f,0,10500,.346f),
-            organPreset ("Organ: Fast Leslie Lead", { .35f,0,1,.84f,.24f,.68f,.18f,.12f,.20f }, .34f,.25f,.10f,2,19000,.338f)
+            organPreset ("Organ: Fast Leslie Lead", { .35f,0,1,.84f,.24f,.68f,.18f,.12f,.20f }, .34f,.25f,.10f,2,19000,.338f),
+            // -- Studio finishing showcase presets (appended after legacy 0..19) --
+            withFx (fmPreset ("EP: Lush Suitcase", dsp::keys::electricPianoPatch(), 12500.0f, 0.55f, 0.258f), 0.28f, 0.50f, 0.28f),
+            withFx (fmPreset ("EP: Dream Tines", glassEp, 15200.0f, 0.85f, 0.255f), 0.18f, 0.64f, 0.40f),
+            withFx (fmPreset ("Bell: Cathedral", dsp::keys::bellPatch(), 17500.0f, 0.80f, 0.255f), 0.12f, 0.45f, 0.52f),
+            withFx (organPreset ("Organ: Studio Room", { .82f,0,.72f,.48f,0,.22f,0,0,.08f }, .18f,.30f,.28f,1,14200,.469f), 0.32f, 0.16f, 0.26f)
         };
-        jassert (factoryPresets.size() == 20);
+        jassert (factoryPresets.size() == 24);
         jassert (validateFactoryPrograms().wasOk());
     }
 
@@ -269,6 +289,14 @@ namespace dishsoap
         hostRate = sampleRate > 0.0 ? sampleRate : 48000.0;
         synth.setCurrentPlaybackSampleRate (hostRate);
         rotary.prepare (hostRate);
+        for (auto& s : driveSat) s.reset();
+        driveWasActive = false;
+        stereoChorus.prepare (hostRate);
+        roomVerb.prepare (hostRate);
+        roomVerb.setRoomSize (0.48f);
+        roomVerb.setLowCut (180.0f);
+        roomVerb.setModulation (0.22f);
+        roomWasActive = false;
         toneState = {};
         pullParams();
         previousEngine = params.engine;
@@ -302,6 +330,7 @@ namespace dishsoap
         params.chorus = get ("chorus"); params.rotaryMode = (int) get ("rotary");
         params.rotaryMix = get ("rotarymix"); params.tone = get ("tone");
         params.width = get ("width"); params.levelOut = get ("level");
+        params.drive = get ("drive"); params.fxChorus = get ("fxchorus"); params.room = get ("room");
     }
 
     void KeysProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -328,6 +357,20 @@ namespace dishsoap
             uiNotesSounding[i].store (sounding[i], std::memory_order_relaxed);
 
         rotary.setMode (params.rotaryMode);
+        const bool driveActive = params.drive > 1.0e-4f;
+        const bool roomActive  = params.room > 1.0e-4f;
+        if (! driveActive && driveWasActive)
+        {
+            for (auto& s : driveSat) s.reset();
+            driveWasActive = false;
+        }
+        if (roomActive)
+            roomVerb.setParams (0.28f + params.room * 0.42f, 0.42f, 1.0f, params.room * 0.45f);
+        else if (roomWasActive)
+        {
+            roomVerb.reset();
+            roomWasActive = false;
+        }
         const float toneCoeff = 1.0f - std::exp (-dsp::keys::twoPi * params.tone / (float) hostRate);
         float peakL = 0.0f, peakR = 0.0f;
         auto event = midi.begin();
@@ -335,7 +378,16 @@ namespace dishsoap
         {
             while (event != midi.end() && (*event).samplePosition <= sample)
             {
-                if ((*event).getMessage().isAllSoundOff()) { rotary.reset(); toneState = {}; }
+                if ((*event).getMessage().isAllSoundOff())
+                {
+                    rotary.reset();
+                    stereoChorus.reset();
+                    roomVerb.reset();
+                    for (auto& s : driveSat) s.reset();
+                    driveWasActive = false;
+                    roomWasActive = false;
+                    toneState = {};
+                }
                 ++event;
             }
             float left = buffer.getSample (0, sample), right = buffer.getNumChannels() > 1
@@ -347,10 +399,26 @@ namespace dishsoap
                 left = mono + (wet[0] - mono) * params.rotaryMix;
                 right = mono + (wet[1] - mono) * params.rotaryMix;
             }
+            if (driveActive)
+            {
+                const float g = 1.0f + params.drive * 3.4f;
+                const float scale = (1.0f + 0.30f * params.drive) / g;
+                left  = driveSat[0].process (left,  g, scale);
+                right = driveSat[1].process (right, g, scale);
+                driveWasActive = true;
+            }
             toneState[0] += (left - toneState[0]) * toneCoeff;
             toneState[1] += (right - toneState[1]) * toneCoeff;
-            left = dsp::softLimit (toneState[0] * params.levelOut);
-            right = dsp::softLimit (toneState[1] * params.levelOut);
+            left  = toneState[0];
+            right = toneState[1];
+            stereoChorus.process (left, right, params.fxChorus);
+            if (roomActive)
+            {
+                roomVerb.process (left, right);
+                roomWasActive = true;
+            }
+            left = dsp::softLimit (left * params.levelOut);
+            right = dsp::softLimit (right * params.levelOut);
             buffer.setSample (0, sample, left);
             if (buffer.getNumChannels() > 1) buffer.setSample (1, sample, right);
             peakL = std::max (peakL, std::abs (left)); peakR = std::max (peakR, std::abs (right));

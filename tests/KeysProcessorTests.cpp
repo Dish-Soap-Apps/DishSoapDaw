@@ -79,11 +79,13 @@ namespace
 TEST_CASE ("Keys factory bank is complete finite and bounded")
 {
     KeysProcessor processor;
-    REQUIRE (processor.getNumPrograms() == 20);
+    REQUIRE (processor.getNumPrograms() == 24);
     CHECK (processor.getProgramName (0) == "Init");
     CHECK (processor.getProgramName (1) == "EP: Classic Tines");
     CHECK (processor.getProgramName (12) == "Organ: Jazz 808");
     CHECK (processor.getProgramName (19) == "Organ: Fast Leslie Lead");
+    CHECK (processor.getProgramName (20) == "EP: Lush Suitcase");
+    CHECK (processor.getProgramName (23) == "Organ: Studio Room");
     for (int program = 0; program < processor.getNumPrograms(); ++program)
     {
         INFO (processor.getProgramName (program));
