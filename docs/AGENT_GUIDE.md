@@ -242,6 +242,16 @@ Notes are MIDI numbers: 60 is middle C, which Dish Soap labels C3.
 - **Note lengths.** Instruments release when the note ends, so a 1-beat note
   through a long-release pad still rings on. Held-note instruments (Drone
   Machine, pads) need notes as long as the sound you want.
+- **Avoid the basic-MIDI sound.** Five quick habits turn robotic MIDI into a
+  real production: (1) pick expressive, ready-to-mix instruments (`Electric
+  Garden`, `Soap Bubbles`, `Dish Soap Bass`, `Dish Soap Organ`, `Wire Choir`,
+  `Cabinet of Things`, `Breath Engine`, `Ghost Choir`, `Dish Soap DrumSynth`)
+  rather than leaving `Sampler`/`DrumMachine` on starter tones; (2) **always**
+  call `set_plugin_program` to load a fitting preset (`add_plugin` lists them)
+  instead of leaving `Init`; (3) pair `Dish Soap Guitar` with `Dish Soap Amp`;
+  (4) vary note velocities and add `Dish Soap Humanize` before instruments so
+  patterns breathe; (5) route tracks to shared `Dish Soap Reverb` and `Dish Soap
+  Ping-Pong` returns and shape tone/punch with `EQ`, `Compressor` and `Tape Machine`.
 
 ## Mixing and levels
 
@@ -348,11 +358,11 @@ Instruments go in a MIDI track's instrument slot and play the notes you write. S
 
 ### Dish Soap SubSynth
 
-**Type:** Instrument for the instrument slot of a MIDI track; polyphonic (8 voices). Mono output.
+**Type:** Instrument for the instrument slot of a MIDI track; polyphonic (8 voices). Stereo (with built-in stereo chorus; mono when `Stereo Chorus` is 0).
 
-**Sound:** A classic analog-style subtractive synth: two detuned oscillators (Saw, Square, Triangle, Sine), a square sub an octave down and noise, into a resonant lowpass with an envelope. Clean and familiar: buzzy saws, hollow squares, round sines. Best at bass (fat, sub, acid, reese) and simple leads; good at warm pads, plucks and stabs. "Bass:" programs are dark (cutoff 340-800 Hz), "Lead:" bright (2.2-9 kHz), "Pad:" fade in over 0.4-1 s and out over 0.8-1.8 s. Velocity sets loudness directly (64 is about 6 dB below 127).
+**Sound:** A classic analog-style subtractive synth: two detuned oscillators (Saw, Square, Triangle, Sine), a square sub an octave down, noise, optional pre-filter ADAA `Drive`, per-voice `Analog Drift`, and a built-in `Stereo Chorus`, feeding a resonant lowpass with an envelope. Clean and familiar at 0 drive/chorus, or lush, wide and analog-warm with `Drive`, `Analog Drift` and `Stereo Chorus` raised. Best at bass (fat, sub, acid, reese), analog polysynths, warm pads, plucks and leads. "Bass:" programs are dark (cutoff 340-800 Hz), "Lead:" bright (2.2-9 kHz), "Pad:" fade in over 0.4-1 s and out over 0.8-1.8 s. Velocity sets loudness directly (64 is about 6 dB below 127).
 
-**Good for:** house, techno, acid and drum-and-bass basslines, 808 slides, leads, power chords, pads, plucks, synthwave.
+**Good for:** house, techno, acid and drum-and-bass basslines, 808 slides, leads, analog polysynths, pads, plucks, synthwave.
 
 **Playing it:** Basses MIDI 28-52, leads 60-84, pad chords 48-72. Sustain pedal works; pitch bend ±2 semitones. Mod wheel, pressure and CC74 act only through Mod slots.
 
@@ -362,18 +372,21 @@ Instruments go in a MIDI track's instrument slot and play the notes you write. S
 - `Attack` / `Release` (0-4 s) - 0.005 / 0.15 for bass, 0.8 / 1.5 for pads.
 - `Detune` (-50 to 50 cents) - 6-12 thickens; 20-30 for reese.
 - `Sub Oscillator` (0-1) - adds weight and level; 0.3-0.6.
+- `Drive` (0-1) - pre-filter analog saturation; 0.2-0.5 adds warmth and punch.
+- `Analog Drift` (0-1) - organic per-voice pitch/filter micro-drift; 0.2-0.4 makes chords sound alive.
+- `Stereo Chorus` (0-1) - vintage stereo ensemble chorus; 0.35-0.75 turns pads and polysynths lush and wide (keep 0 for sub bass).
 - `Glide` (0-1000 ms) - 80-150 for slides.
 - `Modulation 1 Source` / `Modulation 1 Destination` / `Modulation 1 Amount` (four slots) - route LFOs, envelopes, velocity or controllers to pitch, cutoff or level. LFO rates are Hz, not tempo-synced (120 BPM eighths = 4 Hz).
 
-**Programs to start from:** (27 programs)
-- "Bass: Fat" - saw plus square; punchy all-rounder.
-- "Bass: Acid" - squelchy resonant 303-style line.
-- "Bass: Reese" - two saws 24 cents apart; dark, beating.
-- "Bass: 808 Glide" - sine sub sliding 145 ms.
-- "Lead: Saw Stack" - bright detuned saws; leads, distorted power chords.
-- "Pad: Warm" - soft detuned-saw pad.
-- "Pad: Dark Motion" - dark pad, slow LFO on cutoff.
-- "Synth: Pluck" - snappy pluck for arps.
+**Programs to start from:** (33 programs)
+- "Analog: Warm Poly" - lush analog polysynth with drift, drive and stereo chorus.
+- "Analog: Juno Pad" - wide vintage stereo chorus pad.
+- "Analog: Brass Swell" - warm expressive analog brass chords.
+- "Bass: Analog Punch" - fat driven mono bass with sub weight.
+- "Bass: Fat" / "Bass: Acid" / "Bass: Reese" / "Bass: 808 Glide" - classic synth basses.
+- "Lead: Silk Mono" / "Lead: Saw Stack" - gliding and stacked leads.
+- "Keys: Dream Pluck" / "Synth: Pluck" - wide stereo and snappy plucks.
+- "Pad: Warm" / "Pad: Dark Motion" - soft and LFO-swept pads.
 
 **Level:** `Level` (linear, default 0.083, about -22 dB). Programs set 0.30-0.55, 11-16 dB hotter; basses loudest, pads quietest. A program change resets `Level`, so choose the program, check with analyze_mix, then trim `Level` (half = -6 dB).
 
@@ -396,18 +409,18 @@ Instruments go in a MIDI track's instrument slot and play the notes you write. S
 - `Filter` (Lowpass, Highpass, Bandpass) / `Cutoff` (20-18000 Hz) - 500-1000 Hz lowpass for bass.
 - `Filter Envelope Amount` (0-1) - 0.7 with `Filter Sustain` 0 for plucks.
 - `Attack` / `Release` (0-4 s) - about 1 / 2 for pads.
+- `Sub Oscillator` (0-1) - clean octave-down sub weight for thick basses and leads.
+- `Drive` (0-1) - pre-filter ADAA harmonic warmth/saturation.
+- `Stereo Chorus` (0-1) - lush stereo dimension chorus for wide pads, keys and supersaws.
 - `LFO Depth` / `LFO Target` / `LFO Rate` (0.02-20 Hz) - talking or wobble motion; not tempo-synced (120 BPM eighths = 4 Hz).
 
-**Programs to start from:** (22 programs)
-- "Super Lead" - full-width 7-voice saw stack.
-- "Lead: Modern Mono" - clean saw lead with glide.
-- "Vocal Lead" - singing, vowel-shifting lead.
-- "Digital Pluck" - bright arp pluck.
-- "Glass Pad" - slow, glassy, shimmering.
-- "Evolving Pad" - very slow timbre sweep.
-- "Wobble" - resonant 2 Hz wobble bass.
-- "Bass: Talking Reese" - detuned, vowel-moving reese.
-- "Bell Keys" - struck bell, decays to silence.
+**Programs to start from:** (27 programs)
+- "Modern: Wide Supersaw" - massive 7-voice supersaw with sub, drive and chorus.
+- "Modern: Lush Shimmer Pad" - rich stereo evolving pad with chorus.
+- "Modern: Deep Sub Bass" - weighty driven bass with sub oscillator.
+- "Modern: Velvet Keys" / "Modern: Cyber Pluck" - expressive warm keys and bright modern pluck.
+- "Super Lead" / "Lead: Modern Mono" / "Vocal Lead" - big stereo, gliding and vowel-shifting leads.
+- "Digital Pluck" / "Glass Pad" / "Evolving Pad" / "Wobble" / "Bass: Talking Reese" / "Bell Keys".
 
 **Level:** `Level` (linear, default 0.122, about -18 dB). Programs set 0.26-0.45, 7-11 dB hotter. A program change resets `Level`, so choose the program, check with analyze_mix, then trim `Level`.
 
@@ -1148,11 +1161,11 @@ Audio effects process sound on a track, bus, return or the master, in chain orde
 
 **Type:** Audio effect for a track, bus, return or the master. Stereo-linked, 5 ms lookahead (latency compensated). Its sidechain input must be routed by the user in the app; agents cannot set sidechains. The same processor is the master strip's `master:compressor`.
 
-**Sound:** A clean, transparent peak compressor with a soft knee and no colour. Slow attack (25-30 ms) lets each hit through before clamping, so drums gain punch and a bus feels glued; fast attack (1-3 ms) at a high ratio flattens transients into a dense, squashed sound. Short release pumps; long release levels smoothly.
+**Sound:** A versatile studio compressor with four selectable topologies (`Clean VCA`, `Opto`, `FET`, `Bus Glue`), Peak or RMS detection, program-dependent `Auto Release`, and built-in phase-locked parallel `Mix`. Slow attack (25-30 ms) lets each hit through before clamping, so drums gain punch and a bus feels glued; fast attack (1-3 ms) at a high ratio flattens transients into a dense, squashed sound. `Opto`, `FET` and `Bus Glue` add smooth ADAA harmonic colour.
 
-**Good for:** drum bus glue, vocal levelling, mix-bus glue, bass control, snare snap, parallel crush.
+**Good for:** drum bus glue, vocal levelling, mix-bus glue, bass control, snare snap, phase-locked parallel crush.
 
-**Playing it:** add_plugin appends, so add it after EQ. There is no Mix control: for parallel compression put it on a return fed by a send. `master:compressor` runs between `master:eq` and `master:limiter`; it is off by default (-18 dB, 2:1, 20/150 ms) - switch it on with set_plugin_enabled.
+**Playing it:** add_plugin appends, so add it after EQ. Lower `Mix` (e.g. 0.35-0.55) for instant phase-locked parallel compression right on the track or drum bus. `master:compressor` runs between `master:eq` and `master:limiter`; it is off by default (-18 dB, 2:1, 20/150 ms) - switch it on with set_plugin_enabled.
 
 **Key parameters:**
 - `Threshold` (-60 to 0 dB) - lower = more compression.
@@ -1162,14 +1175,18 @@ Audio effects process sound on a track, bus, return or the master, in chain orde
 - `Knee` (0-24 dB) - 8-10 on buses.
 - `Makeup` (0-24 dB) - fixed gain after compression.
 - `Ignore below` (20-2000 Hz, 20 = off) - high-passes only the detector; 80-120 Hz stops kick and bass pumping a bus.
+- `Mix` (0-1) - dry/wet parallel blend (phase-locked to the 5 ms lookahead).
+- `Detector` (Peak / RMS) - Peak for transients, RMS for smooth vocal/bus levelling.
+- `Auto Release` (Off / On) - program-dependent dual-stage release to reduce pumping.
+- `Mode` (Clean VCA / Opto / FET / Bus Glue) - topology and analog saturation character.
 
 **Programs to start from:**
 - "Drum Punch" - 4:1, 30 ms attack: drum bus glue that keeps the hits.
-- "Gentle Glue" - 2:1, wide knee: light bus glue.
-- "Mix Bus Glue" - 1.5:1, 30/250 ms: used on the master in both song tests.
-- "Drum Smash" - 8:1, 1 ms: squashed drums.
-- "Parallel Crush" - 10:1 from -30 dB, +8 dB: for a parallel return.
-- "Vocal" - 3:1, 8 ms; "Vocal Tight" firmer, "Vocal Transparent" lighter.
+- "Parallel Drums" - heavy FET compression blended at 45% mix for instant punch.
+- "Opto Vocal" - smooth RMS optical vocal levelling.
+- "FET Snare Smash" - aggressive fast FET snare/room character.
+- "SSL Bus Glue" - classic Bus Glue mode with Auto Release and sidechain HPF.
+- "Gentle Glue" / "Mix Bus Glue" / "Drum Smash" / "Vocal".
 
 **Level:** `Makeup` sets output (0 to +24 dB; cannot cut). Programs add fixed makeup, 0 to +8 dB, so on a quiet track that barely reaches the threshold a program mostly adds gain. Compare analyze_mix with it on and off (set_plugin_enabled) and match with `Makeup`.
 
@@ -1189,14 +1206,14 @@ Audio effects process sound on a track, bus, return or the master, in chain orde
 - `Gain` (0-24 dB) - drive; more is louder and more squashed.
 - `Ceiling` (-24 to 0 dB) - maximum true peak; -1.0 for streaming, -0.3 general.
 - `Release` (1-500 ms) - 100-200 ms smooth on a mix, 30-60 ms denser but can pump.
+- `Soft Clip` (0-1) - pre-limiter ADAA soft clipper that shaves sharp micro-transients before brickwall limiting for louder, punchier masters.
+- `Auto Release` (Off / On) - program-dependent dual-stage release (fast on transients, smooth on sustained limiting).
+- `True Peak` (On / Off) - 4x inter-sample peak limiting (keep On for streaming/mastering).
 
 **Programs to start from:**
-- "Transparent" - no drive, -0.3 dB ceiling: peak catcher.
-- "Safety Catch" - no drive, -1.0 dB ceiling: safety on a mix or bus.
-- "Streaming -1dB" - +3 dB into -1.0 dB: streaming master (song test 2).
-- "Loud Master" - +6 dB, 60 ms: loud, denser master.
-- "Drum Bus Tame" - +4 dB, 45 ms: flattens drum peaks.
-- "Brick Wall" - +12 dB, 30 ms: extreme, squashed.
+- "Mastering Auto" - +4 dB, -1.0 dB ceiling, subtle soft clip and Auto Release.
+- "Loud Clip + Limit" - +8 dB with pre-clipper and Auto Release for modern loud masters.
+- "Transparent" / "Safety Catch" / "Streaming -1dB" / "Loud Master" / "Drum Bus Tame" / "Brick Wall".
 
 **Level:** The output parameter is `Ceiling`: peaks never exceed it. Loudness comes from `Gain`, which programs set from 0 to +12 dB. In song test 1, +0.6 dB gain into a -1.3 dB ceiling measured -14.0 LUFS and -1.27 dBTP with no overshoot.
 
@@ -1453,6 +1470,9 @@ Audio effects process sound on a track, bus, return or the master, in chain orde
 - `Mid/High Split` (1000-12000 Hz) - upper crossover.
 - `Gain` (-24 to +24 dB) - output.
 - `Mono` (Stereo / Mono) - folds the whole output to mono.
+- `Balance` (-1 to +1) - stereo output L/R balance.
+- `Invert L` / `Invert R` (Off / On) - 180-degree polarity inversion per channel (applied before width/M-S; `Invert L` also works on mono tracks).
+- `Swap L/R` (Off / On) - swaps left and right channels.
 
 **Programs to start from:**
 - "Bass Mono" - mono below 150 Hz, highs 1.3.

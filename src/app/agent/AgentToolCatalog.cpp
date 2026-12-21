@@ -156,15 +156,17 @@ namespace dishsoap::agent
                 "list_installed_plugins",
                 "Installed plug-ins",
                 "List the plug-ins Dish Soap knows about from its last scan (name, maker, format, "
-                "instrument or effect). Read-only; does not load anything. midiEffect is a guess "
-                "from the scan and can miss MIDI effects; add_plugin checks the loaded plug-in. "
-                "get_plugin_info describes one plug-in in depth.",
+                "instrument or effect), including a capability description and usage tip for every "
+                "bundled Dish Soap plug-in. query also searches descriptions (e.g. \"piano\", \"pad\", "
+                "\"choir\", \"808\", \"guitar\"). Read-only; does not load anything. midiEffect is a "
+                "guess from the scan and can miss MIDI effects; add_plugin checks the loaded plug-in. "
+                "get_plugin_info describes one plug-in in full depth.",
                 R"json({
                     "type": "object",
                     "properties": {
                         "query": {
                             "type": "string",
-                            "description": "Case-insensitive filter on name, manufacturer or category."
+                            "description": "Case-insensitive filter on name, manufacturer, category, or bundled plug-in description."
                         },
                         "kind": { "type": "string", "enum": ["any", "instrument", "effect"], "default": "any" },
                         "includeDisabled": { "type": "boolean", "default": false },
@@ -396,7 +398,8 @@ namespace dishsoap::agent
                 "Instruments go on MIDI tracks (one per track), MIDI effects before the "
                 "instrument on MIDI tracks, and audio effects at the end of any track's "
                 "chain. The plug-in is loaded straight away; if it fails to load, nothing "
-                "changes. The result lists its first parameters.",
+                "changes. The result includes the plug-in's description, usage tip, factory "
+                "programs (presets), drum noteMap (when applicable), and first parameters.",
                 R"json({
                     "type": "object",
                     "properties": {
@@ -910,8 +913,16 @@ namespace dishsoap::agent
                "this computer. Call get_guide first: it explains how to help with requests like "
                "'mix my song' or 'add reverb to the vocal' step by step, and what each bundled "
                "plug-in sounds like. Then use get_project_summary to learn track, clip and "
-               "plug-in ids; get_plugin_info explains a plug-in (including its guide entry) "
-               "before you use it. Beats are quarter "
+               "plug-in ids; list_installed_plugins includes descriptions and tips for every "
+               "bundled Dish Soap instrument and effect, and add_plugin returns the loaded "
+               "plug-in's factory programs (presets) and drum note map. "
+               "To avoid dry, basic-MIDI results: choose expressive bundled instruments that fit "
+               "the genre (e.g. Electric Garden, Soap Bubbles, Dish Soap Bass, Dish Soap Organ, "
+               "Wire Choir, Cabinet of Things, Breath Engine, Ghost Choir, Dish Soap DrumSynth), "
+               "always load a fitting factory program with set_plugin_program instead of leaving "
+               "Init, pair Dish Soap Guitar with Dish Soap Amp, vary velocities and note lengths "
+               "(or insert Dish Soap Humanize), and add shared Reverb/Ping-Pong returns plus EQ "
+               "and compression. Beats are quarter "
                "notes counted from the song start (0-based). Edits need 'Read and edit' access "
                "in Dish Soap (Settings > General > Agent access); each call is exactly one undo "
                "step named 'Agent: ...' (or none, with changed: false, when nothing changed), "

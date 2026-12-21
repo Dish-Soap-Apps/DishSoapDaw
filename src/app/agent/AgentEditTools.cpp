@@ -1,4 +1,5 @@
 #include "AgentToolSupport.h"
+#include "BundledPluginGuide.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1077,6 +1078,46 @@ namespace dishsoap::agent::tools
             .set ("slot", slot)
             .set ("parameterCount", (int) controls.size())
             .set ("parameters", listed);
+        if (chosen.manufacturer == "Dish Soap")
+        {
+            if (const auto* guide = findBundledPluginGuide (chosen.name))
+            {
+                result.set ("description", juce::String (guide->summary));
+                if (guide->tip != nullptr)
+                    result.set ("tip", juce::String (guide->tip));
+                if (guide->outputParameter != nullptr)
+                {
+                    auto output = Json().set ("name", juce::String (guide->outputParameter));
+                    if (guide->outputUnit != nullptr)
+                        output.set ("unit", juce::String (guide->outputUnit));
+                    result.set ("outputParameter", output);
+                }
+                if (guide->noteMap != nullptr)
+                {
+                    auto map = Json();
+                    for (const auto& entry : juce::StringArray::fromTokens (guide->noteMap, ";", {}))
+                    {
+                        const auto equals = entry.indexOfChar ('=');
+                        if (equals > 0)
+                            map.set (entry.substring (0, equals).trim(), entry.substring (equals + 1).trim());
+                    }
+                    result.set ("noteMap", map);
+                }
+            }
+        }
+        if (const auto programs = c.parameters->getPrograms (pluginId); programs && ! programs->names.isEmpty())
+        {
+            juce::Array<juce::var> progList;
+            constexpr int maxInlinePrograms = 48;
+            for (int i = 0; i < programs->names.size() && i < maxInlinePrograms; ++i)
+                progList.add (Json().set ("index", i).set ("name", programs->names[i]));
+            auto progJson = Json().set ("count", programs->names.size()).set ("list", progList);
+            if (programs->current >= 0)
+                progJson.set ("current", programs->current);
+            if (programs->names.size() > maxInlinePrograms)
+                progJson.set ("truncated", true);
+            result.set ("programs", progJson);
+        }
         if (replacing.isValid())
             result.set ("replaced", Json()
                 .set ("pluginId", replacing[ids::id].toString())

@@ -2,6 +2,7 @@
 #include "AgentAnalysis.h"
 #include "AgentToolCatalog.h"
 #include "AgentToolSupport.h"
+#include "BundledPluginGuide.h"
 
 #include <algorithm>
 #include <cmath>
@@ -872,9 +873,13 @@ namespace dishsoap::agent::tools
                 if (p.disabled && ! includeDisabled) continue;
                 if (kind == "instrument" && ! p.instrument) continue;
                 if (kind == "effect" && p.instrument) continue;
+                const auto* guide = p.manufacturer == "Dish Soap" ? findBundledPluginGuide (p.name) : nullptr;
                 if (query.isNotEmpty() && ! p.name.containsIgnoreCase (query)
                     && ! p.manufacturer.containsIgnoreCase (query)
-                    && ! p.category.containsIgnoreCase (query))
+                    && ! p.category.containsIgnoreCase (query)
+                    && (guide == nullptr
+                        || (! juce::String (guide->summary).containsIgnoreCase (query)
+                            && (guide->tip == nullptr || ! juce::String (guide->tip).containsIgnoreCase (query)))))
                     continue;
                 ++matched;
                 if (list.size() >= limit) continue;
@@ -887,6 +892,14 @@ namespace dishsoap::agent::tools
                     .set ("midiEffect", p.midiEffect)
                     .set ("version", p.version)
                     .set ("identifier", p.identifier);
+                if (guide != nullptr)
+                {
+                    json.set ("description", juce::String (guide->summary));
+                    if (guide->tip != nullptr)
+                        json.set ("tip", juce::String (guide->tip));
+                    if (guide->noteMap != nullptr)
+                        json.set ("hasNoteMap", true);
+                }
                 if (p.disabled) json.set ("disabled", true);
                 list.add (json);
             }

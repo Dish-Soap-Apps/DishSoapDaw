@@ -2289,3 +2289,46 @@ TEST_CASE ("edit_midi_notes quantization keeps notes strictly inside the clip wi
     REQUIRE (notes.getArray()->size() == 1);
     CHECK_THAT ((double) prop (notes[0], "startBeat"), WithinAbs (3.75, 1.0e-6));
 }
+
+TEST_CASE ("list_installed_plugins and add_plugin expose bundled descriptions, tips, programs and drum noteMap",
+           "[agent][tools][plugins]")
+{
+    FakeHost host;
+    host.installed = {
+        { "Electric Garden",     "Dish Soap", "VST3", "Instrument|Synth", "1.0", "VST3-EG",   true, false, false },
+        { "Dish Soap DrumSynth", "Dish Soap", "VST3", "Instrument|Drum",  "1.0", "VST3-DS",   true, false, false },
+        { "Dish Soap Guitar",    "Dish Soap", "VST3", "Instrument|Synth", "1.0", "VST3-GTR",  true, false, false },
+        { "Third Party Synth",   "Acme",      "VST3", "Instrument|Synth", "1.0", "VST3-ACME", true, false, false },
+    };
+
+    // Querying by capability word ("piano") finds Electric Garden via its bundled description!
+    const auto pianoSearch = callTool (host, AccessLevel::readOnly, "list_installed_plugins",
+                                       args (R"({"query":"piano"})"));
+    REQUIRE (pianoSearch.ok);
+    REQUIRE ((int) prop (pianoSearch.value, "matched") == 1);
+    const auto egEntry = prop (pianoSearch.value, "plugins")[0];
+    CHECK (prop (egEntry, "name").toString() == "Electric Garden");
+    CHECK (prop (egEntry, "description").toString().containsIgnoreCase ("electric piano"));
+    CHECK (prop (egEntry, "tip").toString().isNotEmpty());
+
+    // DrumSynth is flagged with hasNoteMap in list_installed_plugins.
+    const auto drumSearch = callTool (host, AccessLevel::readOnly, "list_installed_plugins",
+                                      args (R"({"query":"808"})"));
+    REQUIRE (drumSearch.ok);
+    REQUIRE ((int) prop (drumSearch.value, "matched") == 1);
+    CHECK ((bool) prop (prop (drumSearch.value, "plugins")[0], "hasNoteMap"));
+
+    // add_plugin returns inline description, tip, factory programs, and noteMap for drums.
+    auto& m = host.project;
+    m.undo.beginNewTransaction();
+    m.addMidiTrack ("Drums");
+    m.undo.clearUndoHistory();
+    const auto added = callTool (host, AccessLevel::readWrite, "add_plugin",
+                                 args (R"({"track":"Drums","plugin":"Dish Soap DrumSynth"})"));
+    REQUIRE (added.ok);
+    CHECK (prop (added.value, "description").toString().containsIgnoreCase ("808/909"));
+    CHECK (prop (added.value, "tip").toString().isNotEmpty());
+    CHECK ((int) prop (prop (added.value, "programs"), "count") == 3);
+    CHECK (prop (prop (added.value, "noteMap"), "36").toString() == "Kick");
+    CHECK (prop (prop (added.value, "noteMap"), "38").toString() == "Snare");
+}

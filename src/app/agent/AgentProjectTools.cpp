@@ -25,6 +25,8 @@ namespace dishsoap::agent::tools
             if (guide == nullptr)
                 return;
             json.set ("description", juce::String (guide->summary));
+            if (guide->tip != nullptr)
+                json.set ("tip", juce::String (guide->tip));
             // The full entry from the agent guide: how it sounds, what it is
             // good for, how to play it, key parameters and programs.
             if (const auto entry = pluginGuideEntry (product); entry.isNotEmpty())
