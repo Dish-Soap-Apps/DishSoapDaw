@@ -3,7 +3,7 @@
 #include "core/PluginBase.h"
 #include "dsp/Biquad.h"
 #include "dsp/EnvelopeFollower.h"
-#include "dsp/Reverb.h"
+#include "dsp/FdnReverb.h"
 #include "dsp/ImpulseResponseMailbox.h"
 #include <juce_dsp/juce_dsp.h>
 #include <array>
@@ -56,9 +56,10 @@ namespace dishsoap
         // One modeled cabinet's impulse (cabinet 0-2 = 1x12, 2x12, 4x12; mic
         // 0-2), as the amp builds it: shared with the editor so its tone
         // curve includes the same cabinet the sound goes through.
-        static constexpr int cabinetKernelSize = 192;
+        static constexpr int cabinetKernelSize = 512;
         static void makeCabinetKernel (int cabinet, int mic, double sampleRate,
                                        std::array<float, cabinetKernelSize>& kernel) noexcept;
+        static float triodeShape (float x, float drive, float biasOffset, float asym) noexcept;
 
     private:
         struct PedalRuntime
@@ -100,11 +101,12 @@ namespace dishsoap
         juce::String irName;
         juce::SmoothedValue<float> irBlend, micBlend, cabinetGain;
 
-        std::array<dsp::Biquad, 2> inputHP, boostHP, interLP1, interLP2, interLP3, dcBlock,
+        std::array<dsp::Biquad, 2> inputHP, boostHP, brightCap, interHP1, interHP2,
+                                   interLP1, interLP2, interLP3, dcBlock,
                                    low, mid, high, presence, reson,
                                    cabHP1, cabHP2, cabScoop, cabPres, cabLP1, cabLP2,
                                    tightHP, deliveryHP, deliveryLP, finalDC;
-        std::array<dsp::EnvelopeFollower, 2> gateEnv, sagEnv, speakerEnv;
+        std::array<dsp::EnvelopeFollower, 2> gateEnv, gridEnv, sagEnv, speakerEnv;
         std::array<PedalRuntime, pedalSlotCount> pedals;
         std::array<float, 2> transformerState {};
         std::array<std::vector<float>, 2> roomDelay;
@@ -114,7 +116,8 @@ namespace dishsoap
         std::array<std::array<float, cabinetKernelSize>, 9> cabinetKernels {};
         std::array<std::array<float, cabinetKernelSize>, 2> cabinetHistory {};
         std::array<int, 2> cabinetWrite {};
-        dsp::Reverb verb;                          // runs at base rate, post-cab
+        dsp::FdnReverb verb;                       // runs at base rate, post-cab
+        bool verbWasActive = false;
         juce::SmoothedValue<float> driveGain, outLevel;
         juce::SmoothedValue<float> inputGain, tightGain, masterValue, powerValue, boostValue, biasValue, sagValue;
         std::array<juce::SmoothedValue<float>, pedalSlotCount> pedalEnabled;

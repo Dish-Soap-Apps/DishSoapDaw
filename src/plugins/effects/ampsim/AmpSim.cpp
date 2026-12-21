@@ -375,24 +375,24 @@ namespace dishsoap
         };
         factoryPresets = {
             p ("Clean Combo",    -80, 5,  1,  1,  1.5f, 2, 2, 1, 0, 0.20f,  6.0f, 0, 0, -0.08f, 0.12f, 0.10f),
-            p ("Sparkle Clean",  -80, 8,  0, -1,  3,    4, 1, 1, 0, 0.25f, 3.5f, 0, 0, -0.04f, 0.08f, 0.12f),
-            p ("Blues Breakup",  -70, 16, 1,  3,  1,    2, 2, 2, 0, 0.15f, -9.1f, 1, 0.08f, 0.10f, 0.28f, 0.08f),
-            p ("Classic Crunch", -60, 22, 2,  2,  2,    3, 3, 3, 0, 0.10f, -13.0f, 1, 0.18f, 0.08f, 0.32f, 0.06f),
+            p ("Sparkle Clean",  -80, 8,  0, -1,  3,    4, 1, 1, 0, 0.25f, 4.1f, 0, 0, -0.04f, 0.08f, 0.12f),
+            p ("Blues Breakup",  -70, 16, 1,  3,  1,    2, 2, 2, 0, 0.15f, -10.0f, 1, 0.08f, 0.10f, 0.28f, 0.08f),
+            p ("Classic Crunch", -60, 22, 2,  2,  2,    3, 3, 3, 0, 0.10f, -13.8f, 1, 0.18f, 0.08f, 0.32f, 0.06f),
             p ("Rhythm Drive",   -55, 27, 3,  1,  1,    2, 4, 3, 1, 0.00f, -16.0f, 2, 0.42f, 0.04f, 0.26f, 0.03f),
             p ("Lead Boost",     -55, 30, 1,  4,  2,    4, 3, 3, 0, 0.20f, -14.5f, 1, 0.30f, 0.14f, 0.38f, 0.10f),
-            p ("Modern Metal",   -45, 36, 5, -4,  4,    5, 5, 3, 0, 0.00f, -19.0f, 2, 0.78f, 0.06f, 0.34f, 0.02f),
+            p ("Modern Metal",   -45, 36, 5, -4,  4,    5, 5, 3, 0, 0.00f, -20.8f, 2, 0.78f, 0.06f, 0.34f, 0.02f),
             p ("Fuzz Wall",      -50, 40, 3,  2,  0,    1, 3, 3, 2, 0.15f, -16.3f, 3, 0.12f, 0.38f, 0.46f, 0.14f),
             p ("Direct (no cab)",-80, 10, 0,  0,  0,    1, 0, 0, 0, 0.00f, -8.0f),
             p ("Jazz Clean",     -80, 7,  2,  0,  1,    1, 3, 1, 1, 0.15f, 5.1f, 0, 0, -0.12f, 0.18f, 0.12f),
             p ("Edge of Break",  -70, 19, 2,  2,  2,    3, 2, 2, 1, 0.12f, -9.9f, 1, 0.12f, 0.08f, 0.30f, 0.08f),
-            p ("Bass Amp",       -70, 12, 4,  1, -1,    0, 5, 2, 0, 0.00f, -0.8f, 0, 0, 0.02f, 0.42f, 0.06f),
+            p ("Bass Amp",       -70, 12, 4,  1, -1,    0, 5, 2, 0, 0.00f, 1.2f, 0, 0, 0.02f, 0.42f, 0.06f),
             p ("Doom Fuzz",      -50, 38, 5,  0, -1,    1, 5, 3, 2, 0.10f, -16.4f, 3, 0.05f, 0.48f, 0.58f, 0.18f),
             p ("Clean: Studio Room", -78, 7, 1, 0, 2, 3, 2, 1, 1, 0.12f, 4.5f, 0, 0, -0.06f, 0.14f, 0.30f),
             p ("Crunch: British 2x12", -62, 23, 2, 2, 2, 3, 3, 2, 0, 0.08f, -13.1f, 1, 0.22f, 0.10f, 0.36f, 0.06f),
             p ("Crunch: American Edge", -68, 18, 1, 3, 2, 3, 2, 1, 1, 0.10f, -10.6f, 1, 0.12f, 0.05f, 0.26f, 0.10f),
             p ("Lead: Singing Vintage", -58, 29, 1, 5, 2, 4, 3, 3, 0, 0.22f, -13.6f, 1, 0.30f, 0.16f, 0.48f, 0.12f),
-            p ("Lead: Modern Cut", -52, 32, 1, 2, 4, 6, 3, 3, 0, 0.16f, -17.5f, 2, 0.55f, 0.05f, 0.34f, 0.06f),
-            p ("Metal: Tight Rhythm", -44, 34, 2, -3, 3, 5, 4, 3, 0, 0.00f, -19.0f, 2, 0.90f, 0.03f, 0.24f, 0.02f),
+            p ("Lead: Modern Cut", -52, 32, 1, 2, 4, 6, 3, 3, 0, 0.16f, -18.5f, 2, 0.55f, 0.05f, 0.34f, 0.06f),
+            p ("Metal: Tight Rhythm", -44, 34, 2, -3, 3, 5, 4, 3, 0, 0.00f, -21.5f, 2, 0.90f, 0.03f, 0.24f, 0.02f),
             p ("Bass: Modern Grind", -62, 18, 5, 1, 0, 1, 6, 2, 1, 0.00f, -13.2f, 2, 0.18f, 0.08f, 0.44f, 0.08f),
         };
 
@@ -440,28 +440,28 @@ namespace dishsoap
         addRig (p ("Rig: Blues Drive", -66, 18, 1, 3, 1, 2, 2, 2, 1, 0.10f, -15.0f,
                    1, 0.10f, 0.10f, 0.32f, 0.08f, 0.72f, 0.58f),
                 { { 1, 3, 0, 0.30f, 0.48f, 0.88f, -1.0f } });
-        addRig (p ("Rig: Classic Stack", -58, 22, 2, 2, 2, 3, 3, 3, 0, 0.08f, -14.0f,
+        addRig (p ("Rig: Classic Stack", -58, 22, 2, 2, 2, 3, 3, 3, 0, 0.08f, -15.9f,
                    1, 0.18f, 0.08f, 0.32f, 0.05f, 0.78f, 0.66f),
                 { { 1, 2, 0, 0.22f, 0.58f, 1.0f, 1.0f },
                   { 3, 8, 1, 0.34f, 0.24f, 0.28f, 0.0f } });
-        addRig (p ("Rig: Modern Chug", -43, 33, 1, -3, 4, 5, 5, 3, 0, 0.0f, -19.5f,
+        addRig (p ("Rig: Modern Chug", -43, 33, 1, -3, 4, 5, 5, 3, 0, 0.0f, -22.6f,
                    2, 0.62f, 0.03f, 0.18f, 0.01f, 0.82f, 0.74f),
                 { { 1, 3, 0, 0.08f, 0.82f, 1.0f, 2.5f } });
-        addRig (p ("Rig: Precision Metal", -41, 31, 0, -4, 4, 6, 4, 3, 0, 0.0f, -20.0f,
+        addRig (p ("Rig: Precision Metal", -41, 31, 0, -4, 4, 6, 4, 3, 0, 0.0f, -22.7f,
                    2, 0.52f, 0.02f, 0.14f, 0.01f, 0.84f, 0.68f),
                 { { 1, 1, 0, 0.20f, 0.34f, 0.42f, 0.0f },
                   { 2, 3, 0, 0.05f, 0.88f, 1.0f, 3.0f } });
-        addRig (p ("Rig: Doom Floor", -54, 29, 5, 0, -2, 1, 6, 3, 2, 0.05f, -21.3f,
+        addRig (p ("Rig: Doom Floor", -54, 29, 5, 0, -2, 1, 6, 3, 2, 0.05f, -20.1f,
                    3, 0.04f, 0.34f, 0.54f, 0.10f, 0.86f, 0.88f),
                 { { 1, 5, 0, 0.82f, 0.34f, 1.0f, -3.0f } });
-        addRig (p ("Rig: Wah Lead", -56, 27, 0, 4, 3, 5, 3, 3, 0, 0.14f, -15.0f,
+        addRig (p ("Rig: Wah Lead", -56, 27, 0, 4, 3, 5, 3, 3, 0, 0.14f, -15.9f,
                    1, 0.30f, 0.12f, 0.36f, 0.05f, 0.80f, 0.62f),
                 { { 1, 6, 0, 0.64f, 0.58f, 0.82f, 0.0f },
                   { 3, 9, 1, 0.28f, 0.32f, 0.18f, -2.0f } });
         addRig (p ("Rig: Chorus Clean", -78, 6, 0, -1, 3, 4, 1, 1, 1, 0.10f, 6.0f,
                    0, 0, -0.04f, 0.08f, 0.12f, 0.82f, 0.28f),
                 { { 3, 7, 1, 0.58f, 0.22f, 0.42f, 3.0f } });
-        addRig (p ("Rig: Phaser Crunch", -64, 21, 2, 2, 2, 3, 3, 2, 1, 0.06f, -13.0f,
+        addRig (p ("Rig: Phaser Crunch", -64, 21, 2, 2, 2, 3, 3, 2, 1, 0.06f, -11.1f,
                    1, 0.15f, 0.08f, 0.30f, 0.05f, 0.76f, 0.58f),
                 { { 3, 8, 1, 0.70f, 0.30f, 0.48f, 0.0f } });
         addRig (p ("Rig: Ambient Echo", -74, 7, 1, 0, 2, 3, 2, 2, 2, 0.22f, 6.0f,
@@ -477,18 +477,18 @@ namespace dishsoap
         // controlled low end. The original 32 program indices remain intact.
         struct MetalRig { const char* name; float drive, bass, mid, treble, tight, gate, release, highcut, blend, level; };
         const MetalRig metalRigs[] {
-            { "Metal: Iron Rhythm",       29,  2,  1, 3, .48f, -48, 24, 8500, .22f, -20.4f },
+            { "Metal: Iron Rhythm",       29,  2,  1, 3, .48f, -48, 24, 8500, .22f, -20.7f },
             { "Metal: Drop C Precision",  31,  1,  2, 3, .62f, -46, 18, 7800, .32f, -20.7f },
             { "Metal: Seven String",      30,  3,  1, 2, .52f, -49, 28, 7200, .38f, -20.4f },
-            { "Metal: Baritone Grind",    28,  3,  3, 2, .42f, -51, 32, 6800, .44f, -20.4f },
-            { "Metal: Thrash Bite",       27,  1, -1, 4, .36f, -49, 26, 9200, .12f, -19.8f },
+            { "Metal: Baritone Grind",    28,  3,  3, 2, .42f, -51, 32, 6800, .44f, -20.2f },
+            { "Metal: Thrash Bite",       27,  1, -1, 4, .36f, -49, 26, 9200, .12f, -20.6f },
             { "Metal: Progressive Cut",  28,  0,  4, 2, .58f, -47, 20, 8200, .30f, -20.5f },
-            { "Metal: Blackened Edge",    32,  1, -2, 5, .40f, -52, 38, 9800, .08f, -20.0f },
-            { "Metal: Death Mid Punch",   30,  2,  5, 1, .55f, -47, 22, 7000, .40f, -20.6f },
-            { "Metal: Dry Djent",         27,  0,  3, 3, .72f, -44, 12, 8000, .26f, -20.3f },
-            { "Metal: Open Chord Wall",   25,  2,  2, 2, .24f, -56, 75, 7600, .46f, -20.0f },
-            { "Metal: Fluid Lead",        31,  1,  5, 2, .28f, -57, 95, 7000, .36f, -20.3f },
-            { "Metal: Sludge Weight",     33,  5,  1, 0, .08f, -58, 120, 5800, .62f, -20.9f }
+            { "Metal: Blackened Edge",    32,  1, -2, 5, .40f, -52, 38, 9800, .08f, -21.0f },
+            { "Metal: Death Mid Punch",   30,  2,  5, 1, .55f, -47, 22, 7000, .40f, -20.4f },
+            { "Metal: Dry Djent",         27,  0,  3, 3, .72f, -44, 12, 8000, .26f, -20.5f },
+            { "Metal: Open Chord Wall",   25,  2,  2, 2, .24f, -56, 75, 7600, .46f, -19.8f },
+            { "Metal: Fluid Lead",        31,  1,  5, 2, .28f, -57, 95, 7000, .36f, -20.1f },
+            { "Metal: Sludge Weight",     33,  5,  1, 0, .08f, -58, 120, 5800, .62f, -19.1f }
         };
         for (int index = 0; index < (int) std::size (metalRigs); ++index)
         {
@@ -514,17 +514,84 @@ namespace dishsoap
                    0, 0, -.04f, .08f, .06f, .85f, .22f), {});
         addRig (p ("Studio: Glass Chorus", -76, 7, 0, 1, 2, 2, 1, 1, 1, .10f, 6.0f,
                    0, 0, 0, .10f, .08f, .85f, .30f), { { 3, 7, 1, .40f, .20f, .30f, 0 } });
-        addRig (p ("Studio: Dynamic Crunch", -65, 21, 1, 3, 2, 2, 2, 2, 1, .06f, -13.1f,
+        addRig (p ("Studio: Dynamic Crunch", -65, 21, 1, 3, 2, 2, 2, 2, 1, .06f, -11.9f,
                    1, .12f, .08f, .22f, .06f, .72f, .42f), { { 1, 2, 0, .12f, .42f, .75f, 0 } });
-        addRig (p ("Studio: Bass Pick Attack", -65, 17, 4, 3, 1, 1, 4, 2, 1, 0, -15.6f,
+        addRig (p ("Studio: Bass Pick Attack", -65, 17, 4, 3, 1, 1, 4, 2, 1, 0, -14.2f,
                    2, .08f, .02f, .22f, .04f, .76f, .40f), { { 1, 1, 0, .3f, .6f, .5f, 0 } });
-        jassert (factoryPresets.size() == 48);
+        // Boutique rigs spanning sparkling clean to razor-tight modern metal,
+        // plus a pedal-fuzz rig voiced to pair with Dish Soap Circuit.
+        // Indices 0..47 remain untouched for backwards compatibility.
+        addRig (p ("Boutique: Twin Glass", -80, 5, 1.5f, -1.0f, 2.5f, 3.5f, 1.5f, 1, 0, 0.22f, 5.5f,
+                   0, 0.0f, -0.06f, 0.14f, 0.10f, 0.84f, 0.28f),
+                { { 1, 1, 0, 0.28f, 0.55f, 0.65f, 1.5f } });
+        setValue (factoryPresets.back(), "micblend", 0.25f);
+        setValue (factoryPresets.back(), "cabgain", 2.2f);
+
+        addRig (p ("Boutique: Tweed Edge", -72, 17, 1.0f, 2.0f, 1.5f, 2.5f, 2.0f, 1, 1, 0.14f, -11.1f,
+                   1, 0.06f, 0.10f, 0.42f, 0.12f, 0.78f, 0.68f), {});
+        setValue (factoryPresets.back(), "micblend", 0.20f);
+
+        addRig (p ("Boutique: Plexi Roar", -64, 22, 1.5f, 2.5f, 2.0f, 3.5f, 2.5f, 3, 0, 0.10f, -15.3f,
+                   1, 0.14f, 0.08f, 0.34f, 0.08f, 0.84f, 0.72f), {});
+        setValue (factoryPresets.back(), "micblend", 0.35f);
+
+        addRig (p ("Boutique: JCM800 Crunch", -58, 24, 1.5f, 3.0f, 2.5f, 3.5f, 3.0f, 3, 0, 0.08f, -18.7f,
+                   1, 0.20f, 0.08f, 0.26f, 0.06f, 0.78f, 0.60f),
+                { { 1, 3, 0, 0.16f, 0.68f, 0.90f, 2.0f } });
+        setValue (factoryPresets.back(), "micblend", 0.22f);
+
+        addRig (p ("Boutique: 5150 Tight Metal", -46, 30, 1.5f, -1.0f, 3.5f, 4.5f, 3.5f, 3, 0, 0.0f, -21.4f,
+                   2, 0.32f, 0.04f, 0.14f, 0.03f, 0.78f, 0.48f),
+                { { 1, 3, 0, 0.06f, 0.72f, 0.92f, 2.5f } });
+        setValue (factoryPresets.back(), "gatemode", 1.0f);
+        setValue (factoryPresets.back(), "gatehold", 6.0f);
+        setValue (factoryPresets.back(), "gaterelease", 20.0f);
+        setValue (factoryPresets.back(), "tight", 0.55f);
+        setValue (factoryPresets.back(), "cablow", 60.0f);
+        setValue (factoryPresets.back(), "cabhigh", 8400.0f);
+        setValue (factoryPresets.back(), "micblend", 0.28f);
+
+        addRig (p ("Boutique: Recto Wall", -48, 31, 3.5f, -2.5f, 3.0f, 4.5f, 5.0f, 3, 0, 0.0f, -20.4f,
+                   2, 0.28f, 0.06f, 0.24f, 0.04f, 0.80f, 0.56f),
+                { { 1, 3, 0, 0.08f, 0.66f, 0.88f, 2.2f } });
+        setValue (factoryPresets.back(), "gatemode", 1.0f);
+        setValue (factoryPresets.back(), "gatehold", 8.0f);
+        setValue (factoryPresets.back(), "gaterelease", 28.0f);
+        setValue (factoryPresets.back(), "tight", 0.38f);
+        setValue (factoryPresets.back(), "cablow", 50.0f);
+        setValue (factoryPresets.back(), "cabhigh", 7800.0f);
+        setValue (factoryPresets.back(), "micblend", 0.45f);
+
+        addRig (p ("Boutique: Djent Razor", -43, 28, 0.5f, 3.5f, 3.5f, 5.5f, 3.0f, 3, 0, 0.0f, -22.6f,
+                   2, 0.48f, 0.02f, 0.10f, 0.01f, 0.80f, 0.44f),
+                { { 1, 1, 0, 0.24f, 0.36f, 0.45f, 0.5f },
+                  { 2, 3, 0, 0.05f, 0.84f, 1.0f, 3.0f } });
+        setValue (factoryPresets.back(), "gatemode", 1.0f);
+        setValue (factoryPresets.back(), "gatehold", 3.0f);
+        setValue (factoryPresets.back(), "gaterelease", 11.0f);
+        setValue (factoryPresets.back(), "tight", 0.76f);
+        setValue (factoryPresets.back(), "cablow", 75.0f);
+        setValue (factoryPresets.back(), "cabhigh", 7600.0f);
+        setValue (factoryPresets.back(), "micblend", 0.20f);
+
+        addRig (p ("Rig: Bent Toy Fuzz", -62, 26, 2.5f, 1.5f, 1.0f, 2.0f, 3.0f, 2, 1, 0.24f, -14.6f,
+                   3, 0.08f, 0.32f, 0.42f, 0.14f, 0.76f, 0.62f),
+                { { 1, 5, 0, 0.68f, 0.44f, 0.85f, -2.5f },
+                  { 3, 7, 1, 0.48f, 0.30f, 0.32f, 0.0f },
+                  { 4, 9, 1, 0.42f, 0.44f, 0.28f, -1.0f } });
+        setValue (factoryPresets.back(), "micblend", 0.35f);
+
+        jassert (factoryPresets.size() == 56);
         // Cabinet makeup balances clean/ambient rigs without changing their
         // saturation, or changing the range/automation of the legacy Level ID.
-        setValue (factoryPresets[28], "cabgain", 2.3f);
-        setValue (factoryPresets[30], "cabgain", 3.8f);
-        setValue (factoryPresets[44], "cabgain", 3.5f);
-        setValue (factoryPresets[45], "cabgain", 1.4f);
+        setValue (factoryPresets[0],  "cabgain", 0.8f);
+        setValue (factoryPresets[9],  "cabgain", 2.4f);
+        setValue (factoryPresets[13], "cabgain", 2.6f);
+        setValue (factoryPresets[20], "cabgain", 0.5f);
+        setValue (factoryPresets[28], "cabgain", 4.6f);
+        setValue (factoryPresets[30], "cabgain", 5.4f);
+        setValue (factoryPresets[44], "cabgain", 5.9f);
+        setValue (factoryPresets[45], "cabgain", 3.9f);
     }
 
     double AmpSimProcessor::getTailLengthSeconds() const
@@ -673,42 +740,143 @@ namespace dishsoap
         restoreParameterStateXml (*xml);
     }
 
+    float AmpSimProcessor::triodeShape (float x, float drive, float biasOffset, float asym) noexcept
+    {
+        auto curve = [asym] (float u) noexcept
+        {
+            // Positive half softens earlier into grid conduction; negative half swings firmer toward cutoff.
+            const float k = u >= 0.0f
+                ? (1.0f + asym * 0.85f)
+                : std::max (0.35f, 1.0f - asym * 0.35f);
+            return std::tanh (u * k) / k;
+        };
+        return curve (x * drive + biasOffset) - curve (biasOffset);
+    }
+
     void AmpSimProcessor::makeCabinetKernel (int cabinet, int mic, double sampleRate,
                                              std::array<float, cabinetKernelSize>& kernel) noexcept
     {
         kernel.fill (0.0f);
-        const float decay = 0.0012f + (float) cabinet * 0.00065f
-            + (mic == 2 ? 0.0008f : 0.0f);
-        const float fundamental = 92.0f - (float) cabinet * 8.0f;
-        std::uint32_t random = 0x43414231u + (std::uint32_t) (cabinet * 37 + mic * 101);
-        for (int sample = 0; sample < cabinetKernelSize; ++sample)
+        cabinet = juce::jlimit (0, 2, cabinet);
+        mic = juce::jlimit (0, 2, mic);
+        const float sr = (float) std::max (8000.0, sampleRate);
+        const float maxHz = sr * 0.44f;
+        const auto addTap = [&kernel, sr] (double timeMs, float gain) noexcept
         {
-            const float time = (float) sample / (float) sampleRate;
-            const float envelope = std::exp (-time / decay);
+            const int idx = juce::jlimit (0, cabinetKernelSize - 1,
+                                          (int) std::lround (sr * timeMs * 0.001));
+            kernel[(size_t) idx] += gain;
+        };
+
+        // Direct cone arrival + baffle/multi-speaker/enclosure early reflections.
+        kernel[0] = mic == 0 ? 1.0f : (mic == 1 ? 0.90f : 0.78f);
+        addTap (0.38 + cabinet * 0.14, 0.14f + (float) cabinet * 0.025f);
+        if (cabinet >= 1)
+            addTap (0.78 + cabinet * 0.22, -0.09f - (float) cabinet * 0.02f);
+        const float backWallGain = cabinet == 0 ? 0.08f : (cabinet == 1 ? -0.07f : -0.06f);
+        addTap (1.45 + cabinet * 0.35 + mic * 0.30, backWallGain);
+        if (mic == 2)
+        {
+            addTap (2.6,  0.07f);
+            addTap (4.1, -0.055f);
+            addTap (5.8,  0.04f);
+        }
+
+        // Subtle deterministic enclosure diffusion tail.
+        const float decay = 0.0018f + (float) cabinet * 0.0005f + (mic == 2 ? 0.0012f : 0.0f);
+        std::uint32_t random = 0x43414231u + (std::uint32_t) (cabinet * 37 + mic * 101);
+        for (int sample = 1; sample < cabinetKernelSize; ++sample)
+        {
+            const float t = (float) sample / sr;
             random ^= random << 13; random ^= random >> 17; random ^= random << 5;
             const float noise = (float) (random & 0xffffu) / 32767.5f - 1.0f;
-            const float modal = std::sin (6.28318530718f * fundamental * time) * 0.018f
-                + std::sin (6.28318530718f * (fundamental * 2.73f) * time) * 0.013f
-                + std::sin (6.28318530718f * (890.0f + (float) cabinet * 170.0f) * time) * 0.009f
-                + std::sin (6.28318530718f * (2450.0f - (float) mic * 320.0f) * time) * 0.006f;
-            const float micDamping = mic == 0 ? 1.0f : (mic == 1 ? 0.78f : 0.62f);
-            kernel[(size_t) sample] = envelope
-                * (modal * micDamping + noise * 0.0045f * micDamping);
+            kernel[(size_t) sample] += noise * 0.005f * std::exp (-t / decay);
         }
-        kernel[0] += mic == 0 ? 0.78f : (mic == 1 ? 0.68f : 0.58f);
-        const int firstReflection = juce::jlimit (
-            1, cabinetKernelSize - 1,
-            (int) std::lround (sampleRate * (0.00042 + cabinet * 0.00016)));
-        const int secondReflection = juce::jlimit (
-            1, cabinetKernelSize - 1,
-            (int) std::lround (sampleRate * (0.0011 + mic * 0.00038)));
-        kernel[(size_t) firstReflection] += 0.16f + (float) cabinet * 0.025f;
-        kernel[(size_t) secondReflection] -= 0.10f - (float) mic * 0.015f;
 
-        double energy = 0.0;
-        for (const float tap : kernel) energy += (double) tap * tap;
-        const float normalise = 0.88f
-            / std::sqrt ((float) std::max (energy, 1.0e-9));
+        // Voiced speaker + cone-breakup notch + box + mic biquad cascade.
+        dsp::Biquad excursion, body, presence, notch1, notch2, coneLp, micLow, micHigh;
+        if (cabinet == 0) // 1x12 American open-back Jensen
+        {
+            excursion.makePeak (sr, std::min (102.0f, maxHz), 1.45f, 3.0f);
+            body.makePeak      (sr, std::min (380.0f, maxHz), 1.20f, -2.2f);
+            presence.makePeak  (sr, std::min (2850.0f, maxHz), 1.50f, 2.4f);
+            notch1.makePeak    (sr, std::min (4350.0f, maxHz), 3.60f, -5.5f);
+            notch2.makePeak    (sr, std::min (5950.0f, maxHz), 4.20f, -4.5f);
+            coneLp.makeLowpass (sr, std::min (5800.0f, maxHz), 0.80f);
+        }
+        else if (cabinet == 1) // 2x12 British Alnico/Greenback
+        {
+            excursion.makePeak (sr, std::min (95.0f, maxHz), 1.50f, 3.2f);
+            body.makePeak      (sr, std::min (690.0f, maxHz), 1.30f, 1.8f);
+            presence.makePeak  (sr, std::min (2350.0f, maxHz), 1.60f, 3.0f);
+            notch1.makePeak    (sr, std::min (3850.0f, maxHz), 3.60f, -6.0f);
+            notch2.makePeak    (sr, std::min (5350.0f, maxHz), 4.20f, -5.0f);
+            coneLp.makeLowpass (sr, std::min (5300.0f, maxHz), 0.85f);
+        }
+        else // 4x12 closed-back Celestion V30
+        {
+            excursion.makePeak (sr, std::min (88.0f, maxHz), 1.65f, 3.6f);
+            body.makePeak      (sr, std::min (355.0f, maxHz), 1.35f, -3.0f);
+            presence.makePeak  (sr, std::min (2720.0f, maxHz), 1.65f, 3.6f);
+            notch1.makePeak    (sr, std::min (4120.0f, maxHz), 3.80f, -6.8f);
+            notch2.makePeak    (sr, std::min (5680.0f, maxHz), 4.40f, -5.2f);
+            coneLp.makeLowpass (sr, std::min (5050.0f, maxHz), 0.88f);
+        }
+
+        if (mic == 0) // Close SM57
+        {
+            micLow.makePeak  (sr, std::min (160.0f, maxHz), 1.10f, 1.4f);
+            micHigh.makePeak (sr, std::min (3350.0f, maxHz), 1.60f, 1.8f);
+        }
+        else if (mic == 1) // Edge Ribbon R121
+        {
+            micLow.makePeak       (sr, std::min (135.0f, maxHz), 1.00f, 2.2f);
+            micHigh.makeHighShelf (sr, std::min (2700.0f, maxHz), -3.2f);
+        }
+        else // Room Condenser
+        {
+            micLow.makePeak       (sr, std::min (220.0f, maxHz), 1.10f, -1.2f);
+            micHigh.makeHighShelf (sr, std::min (4200.0f, maxHz), 1.0f);
+        }
+
+        for (int sample = 0; sample < cabinetKernelSize; ++sample)
+        {
+            float v = kernel[(size_t) sample];
+            v = excursion.process (v);
+            v = body.process (v);
+            v = presence.process (v);
+            v = notch1.process (v);
+            v = notch2.process (v);
+            v = coneLp.process (v);
+            v = micLow.process (v);
+            v = micHigh.process (v);
+            kernel[(size_t) sample] = v;
+        }
+
+        // 32-sample raised-cosine fade-out guarantees a clean tail decay to zero.
+        constexpr int fadeSamples = 32;
+        for (int k = 0; k < fadeSamples; ++k)
+        {
+            const float w = 0.5f * (1.0f + std::cos (
+                juce::MathConstants<float>::pi * (float) (k + 1) / (float) fadeSamples));
+            kernel[(size_t) (cabinetKernelSize - fadeSamples + k)] *= w;
+        }
+
+        double midMagSum = 0.0;
+        static constexpr double refHz[] { 250.0, 500.0, 1000.0, 1800.0 };
+        for (const double hz : refHz)
+        {
+            const double w = 2.0 * juce::MathConstants<double>::pi * hz / (double) sr;
+            double re = 0.0, im = 0.0;
+            for (int n = 0; n < cabinetKernelSize; ++n)
+            {
+                re += (double) kernel[(size_t) n] * std::cos (w * n);
+                im -= (double) kernel[(size_t) n] * std::sin (w * n);
+            }
+            midMagSum += std::hypot (re, im);
+        }
+        const float midGain = (float) (midMagSum * 0.25);
+        const float normalise = 0.88f / std::max (midGain, 1.0e-5f);
         for (auto& tap : kernel) tap *= normalise;
     }
 
@@ -777,6 +945,9 @@ namespace dishsoap
             const auto i = (size_t) ch;
             inputHP[i].makeHighpass (osSr, 70.0f, 0.707f);
             boostHP[i].makeHighpass (osSr, 720.0f, 0.707f);
+            brightCap[i].makeHighShelf (osSr, 3000.0f, 0.0f);
+            interHP1[i].makeHighpass (osSr, 60.0f, 0.707f);
+            interHP2[i].makeHighpass (osSr, 45.0f, 0.707f);
             interLP1[i].makeLowpass (osSr, 7000.0f, 0.707f);
             interLP2[i].makeLowpass (osSr, 7000.0f, 0.707f);
             interLP3[i].makeLowpass (osSr, 7200.0f, 0.707f);
@@ -784,9 +955,11 @@ namespace dishsoap
             for (auto* f : { &low[i], &mid[i], &high[i], &presence[i], &reson[i],
                              &cabHP1[i], &cabHP2[i], &cabScoop[i], &cabPres[i], &cabLP1[i], &cabLP2[i] })
                 f->reset();
-            inputHP[i].reset(); boostHP[i].reset(); interLP1[i].reset();
-            interLP2[i].reset(); interLP3[i].reset(); dcBlock[i].reset();
+            inputHP[i].reset(); boostHP[i].reset(); brightCap[i].reset();
+            interHP1[i].reset(); interHP2[i].reset();
+            interLP1[i].reset(); interLP2[i].reset(); interLP3[i].reset(); dcBlock[i].reset();
             gateEnv[i].prepare (osSr); gateEnv[i].reset(); gateEnv[i].setTimes (1.0f, 80.0f);
+            gridEnv[i].prepare (osSr); gridEnv[i].reset(); gridEnv[i].setTimes (3.0f, 65.0f);
             sagEnv[i].prepare (osSr); sagEnv[i].reset(); sagEnv[i].setTimes (8.0f, 180.0f);
             speakerEnv[i].prepare (osSr); speakerEnv[i].reset(); speakerEnv[i].setTimes (2.0f, 72.0f);
             tightHP[i].makeHighpass (osSr, 220.0f, .707f); tightHP[i].reset();
@@ -825,7 +998,13 @@ namespace dishsoap
         uiSagReduction.store (0.0f, std::memory_order_relaxed);
         uiPowerReduction.store (0.0f, std::memory_order_relaxed);
 
-        verb.prepare (baseSr); verb.reset();
+        verb.prepare (baseSr);
+        verb.setRoomSize (0.44f);
+        verb.setLowCut (180.0f);
+        verb.setModulation (1.2f);
+        verb.setParams (0.54f, 0.45f, 1.0f, 0.0f);
+        verb.reset();
+        verbWasActive = false;
         driveGain.reset (osSr, 0.02);
         outLevel.reset (osSr, 0.02);
         driveGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (driveParam->load()));
@@ -898,9 +1077,12 @@ namespace dishsoap
         const float cabinetLow = cabLowParam->load(), cabinetHigh = cabHighParam->load();
         const bool  cabOn = cabIdx > 0;
         const CabVoice cv = voiceFor (cabIdx, micIdx);
-        static constexpr float inputCutoffs[] { 55.0f, 70.0f, 92.0f, 65.0f };
-        static constexpr float interCutoffs[] { 10000.0f, 7000.0f, 8500.0f, 5600.0f };
-        static constexpr float toneMidFrequencies[] { 620.0f, 710.0f, 760.0f, 560.0f };
+        static constexpr float inputCutoffs[]       { 55.0f, 70.0f, 95.0f, 58.0f };
+        static constexpr float interHp1Cutoffs[]    { 28.0f, 75.0f, 115.0f, 42.0f };
+        static constexpr float interHp2Cutoffs[]    { 22.0f, 60.0f,  90.0f, 35.0f };
+        static constexpr float interCutoffs[]       { 10500.0f, 6400.0f, 5800.0f, 4800.0f };
+        static constexpr float toneMidFrequencies[] { 520.0f, 720.0f, 780.0f, 540.0f };
+        const float driveNorm = juce::jlimit (0.0f, 1.0f, driveParam->load() / 40.0f);
         std::array<int, pedalSlotCount> pedalTypes {}, pedalPositions {};
         std::array<float, pedalSlotCount> pedalAmounts {}, pedalTones {}, pedalMixes {}, pedalLevels {};
         for (int slot = 0; slot < pedalSlotCount; ++slot)
@@ -929,6 +1111,11 @@ namespace dishsoap
             const auto i = (size_t) ch;
             inputHP[i].makeHighpass (osSr, inputCutoffs[channel], 0.707f);
             boostHP[i].makeHighpass (osSr, 720.0f, 0.707f);
+            brightCap[i].makeHighShelf (osSr, channel == 0 ? 3100.0f : 2400.0f,
+                                        channel == 0 ? (2.0f * (1.0f - driveNorm))
+                                                     : (channel == 1 ? (3.2f * (1.0f - driveNorm)) : 0.0f));
+            interHP1[i].makeHighpass (osSr, interHp1Cutoffs[channel], 0.707f);
+            interHP2[i].makeHighpass (osSr, interHp2Cutoffs[channel], 0.707f);
             interLP1[i].makeLowpass (osSr, interCutoffs[channel], 0.707f);
             interLP2[i].makeLowpass (osSr, interCutoffs[channel], 0.707f);
             interLP3[i].makeLowpass (osSr, interCutoffs[channel] * 0.92f, 0.707f);
@@ -1035,18 +1222,27 @@ namespace dishsoap
                 }
                 x *= d;
 
-                static constexpr float firstStage[] { 0.72f, 1.0f, 1.28f, 1.75f };
-                static constexpr float secondStage[] { 0.58f, 0.85f, 1.08f, 1.34f };
-                static constexpr float thirdStage[] { 0.34f, 0.62f, 0.94f, 1.16f };
-                static constexpr float baseBias[] { 0.08f, 0.18f, 0.10f, 0.24f };
-                const float offset = baseBias[channel] + bias * 0.24f;
-                x = std::tanh (x * firstStage[channel] + offset) - std::tanh (offset);
+                static constexpr float firstStage[]  { 0.72f, 1.02f, 1.24f, 1.72f };
+                static constexpr float secondStage[] { 0.56f, 0.88f, 1.12f, 1.36f };
+                static constexpr float thirdStage[]  { 0.34f, 0.66f, 0.96f, 1.18f };
+                static constexpr float baseBias[]    { 0.06f, 0.16f, 0.10f, 0.24f };
+                static constexpr float stageAsym[]   { 0.18f, 0.42f, 0.32f, 0.58f };
+
+                if (channel == 0 || channel == 1)
+                    x = brightCap[i].process (x);
+                const float gridShift = std::tanh (gridEnv[i].process (std::abs (x)) * 0.5f)
+                    * (channel == 0 ? 0.06f : (channel == 2 ? 0.14f : 0.18f));
+                const float offset = baseBias[channel] + bias * 0.24f + gridShift;
+                x = triodeShape (x, firstStage[channel], offset, stageAsym[channel]);
+                x = interHP1[i].process (x);
                 x = interLP1[i].process (x);
-                x = std::tanh (x * secondStage[channel]);
+                x = triodeShape (x, secondStage[channel], -offset * 0.35f, stageAsym[channel] * 0.75f);
+                x = interHP2[i].process (x);
                 x = interLP2[i].process (x);
-                const float thirdOffset = offset * (channel == 2 ? 0.22f : 0.38f);
-                x = std::tanh (x * thirdStage[channel] + thirdOffset)
-                  - std::tanh (thirdOffset);
+                const float thirdOffset = offset * (channel == 2 ? 0.20f : 0.38f);
+                x = triodeShape (x, thirdStage[channel], thirdOffset, stageAsym[channel] * 0.85f);
+                if (channel == 2)
+                    x = triodeShape (x, 1.06f, -0.05f, 0.22f); // 4th tight metal cold-clipper stage
                 x = interLP3[i].process (x);
                 x = dcBlock[i].process (x);
 
@@ -1179,20 +1375,28 @@ namespace dishsoap
             }
         }
 
-        // Keep the tank advancing at Mix=0; bypass must not freeze and later
-        // resurrect an old tail when automation brings reverb back in.
+        // Bypass the FDN tank cleanly at Mix=0 to guarantee exact dry stereo
+        // isolation, and reset once on transition so automated tails never return.
+        if (reverbMix > 1.0e-4f)
         {
-            verb.setParams (0.55f, 0.4f, 1.0f, reverbMix);
+            verb.setParams (0.54f, 0.45f, 1.0f, reverbMix);
             const int outCh = buffer.getNumChannels();
             auto* L = buffer.getWritePointer (0);
-            auto* R = outCh > 1 ? buffer.getWritePointer (1) : L;
+            auto* R = outCh > 1 ? buffer.getWritePointer (1) : nullptr;
             for (int n = 0; n < buffer.getNumSamples(); ++n)
             {
-                float l = L[n], r = R[n];
+                float l = L[n];
+                float r = R != nullptr ? R[n] : l;
                 verb.process (l, r);
                 L[n] = l;
-                if (outCh > 1) R[n] = r;
+                if (R != nullptr) R[n] = r;
             }
+            verbWasActive = true;
+        }
+        else if (verbWasActive)
+        {
+            verb.reset();
+            verbWasActive = false;
         }
         for (int ch = 0; ch < numCh; ++ch)
             for (int sample = 0; sample < buffer.getNumSamples(); ++sample)

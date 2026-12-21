@@ -194,13 +194,16 @@ TEST_CASE_METHOD (AmpJuceFixture, "Amp keeps dry stereo channels independent and
 TEST_CASE_METHOD (AmpJuceFixture, "Every Amp factory program renders finite bounded audio")
 {
     AmpSimProcessor names;
-    CHECK (names.getNumPrograms() == 48);
+    CHECK (names.getNumPrograms() == 56);
     CHECK (names.getProgramName (0) == "Clean Combo");
     CHECK (names.getProgramName (6) == "Modern Metal");
     CHECK (names.getProgramName (12) == "Doom Fuzz");
     CHECK (names.getProgramName (19) == "Bass: Modern Grind");
     CHECK (names.getProgramName (24) == "Rig: Modern Chug");
     CHECK (names.getProgramName (31) == "Rig: Bass Grind");
+    CHECK (names.getProgramName (48) == "Boutique: Twin Glass");
+    CHECK (names.getProgramName (52) == "Boutique: 5150 Tight Metal");
+    CHECK (names.getProgramName (55) == "Rig: Bent Toy Fuzz");
 
     for (int program = 0; program < names.getNumPrograms(); ++program)
     {
@@ -586,4 +589,100 @@ TEST_CASE_METHOD (AmpJuceFixture, "Invalid upstream Amp input cannot poison the 
         for (int i = 0; i < audio.getNumSamples(); ++i) finite &= std::isfinite (audio.getSample (ch, i));
     CHECK (finite);
     CHECK (audio.getRMSLevel (0, 6000, 6000) > .001f);
+}
+
+TEST_CASE_METHOD (AmpJuceFixture, "Amp 512-tap cabinets shape fizz, triode is asymmetric with zero DC, and FDN reverb isolates dry L/R")
+{
+    // 1. Cabinet kernels: 512 taps, RMS normalized to ~0.88, distinct across cabs,
+    //    and 4x12 Close attenuates >7 kHz fizz relative to 2-3 kHz presence.
+    constexpr double rate = 48000.0;
+    std::array<std::array<float, AmpSimProcessor::cabinetKernelSize>, 3> kernels {};
+    auto magAt = [rate] (const std::array<float, AmpSimProcessor::cabinetKernelSize>& k, double hz)
+    {
+        double re = 0.0, im = 0.0;
+        const double w = 2.0 * juce::MathConstants<double>::pi * hz / rate;
+        for (int n = 0; n < AmpSimProcessor::cabinetKernelSize; ++n)
+        {
+            re += (double) k[(size_t) n] * std::cos (w * n);
+            im -= (double) k[(size_t) n] * std::sin (w * n);
+        }
+        return std::hypot (re, im);
+    };
+    for (int cab = 0; cab < 3; ++cab)
+    {
+        AmpSimProcessor::makeCabinetKernel (cab, 0, rate, kernels[(size_t) cab]);
+        double energy = 0.0;
+        for (float tap : kernels[(size_t) cab])
+        {
+            CHECK (std::isfinite (tap));
+            energy += (double) tap * tap;
+        }
+        double midSum = 0.0;
+        for (double hz : { 250.0, 500.0, 1000.0, 1800.0 })
+            midSum += magAt (kernels[(size_t) cab], hz);
+        CHECK (std::abs (midSum * 0.25 - 0.88) < 1.0e-3);
+        CHECK (energy > 0.05);
+        CHECK (energy < 2.0);
+    }
+    double diff01 = 0.0, diff12 = 0.0;
+    for (int i = 0; i < AmpSimProcessor::cabinetKernelSize; ++i)
+    {
+        diff01 += std::abs (kernels[0][(size_t) i] - kernels[1][(size_t) i]);
+        diff12 += std::abs (kernels[1][(size_t) i] - kernels[2][(size_t) i]);
+    }
+    CHECK (diff01 > 0.5);
+    CHECK (diff12 > 0.5);
+
+    auto magDb = [rate] (const std::array<float, AmpSimProcessor::cabinetKernelSize>& k, double hz)
+    {
+        double re = 0.0, im = 0.0;
+        const double w = 2.0 * juce::MathConstants<double>::pi * hz / rate;
+        for (int n = 0; n < AmpSimProcessor::cabinetKernelSize; ++n)
+        {
+            re += (double) k[(size_t) n] * std::cos (w * n);
+            im -= (double) k[(size_t) n] * std::sin (w * n);
+        }
+        return 20.0 * std::log10 (std::max (1.0e-9, std::hypot (re, im)));
+    };
+    const double midPres = 0.5 * (magDb (kernels[2], 2200.0) + magDb (kernels[2], 2700.0));
+    const double fizzHigh = 0.5 * (magDb (kernels[2], 7500.0) + magDb (kernels[2], 9500.0));
+    INFO ("4x12 midPres=" << midPres << " dB, fizzHigh=" << fizzHigh << " dB");
+    CHECK (midPres > fizzHigh + 10.0);
+
+    // 2. Triode waveshaper: exact zero DC at x==0, asymmetric for asym>0.
+    CHECK (AmpSimProcessor::triodeShape (0.0f, 1.5f, 0.2f, 0.45f) == 0.0f);
+    const float posOut = AmpSimProcessor::triodeShape (0.8f, 1.6f, 0.0f, 0.5f);
+    const float negOut = AmpSimProcessor::triodeShape (-0.8f, 1.6f, 0.0f, 0.5f);
+    CHECK (std::abs (std::abs (posOut) - std::abs (negOut)) > 0.03f);
+
+    // 3. All four preamp channels produce distinct responses on the same input.
+    std::array<double, 4> channelEnergies {};
+    for (int ch = 0; ch < 4; ++ch)
+    {
+        AmpSimProcessor p;
+        p.setCurrentProgram (8); // Direct (no cab)
+        setRealValue (p, "channel", (float) ch);
+        setRealValue (p, "drive", 18.0f);
+        p.prepareToPlay (rate, 128);
+        const auto s = processTone (p, rate, 12000, 0.12f, false, 330.0f);
+        CHECK (s.finite);
+        channelEnergies[(size_t) ch] = s.leftEnergy;
+    }
+    CHECK (std::abs (energyDb (channelEnergies[0]) - energyDb (channelEnergies[1])) > 0.2);
+    CHECK (std::abs (energyDb (channelEnergies[1]) - energyDb (channelEnergies[2])) > 0.2);
+    CHECK (std::abs (energyDb (channelEnergies[2]) - energyDb (channelEnergies[3])) > 0.2);
+
+    // 4. FDN reverb produces stereo tail when > 0 and exact dry isolation when == 0.
+    AmpSimProcessor dry, wet;
+    for (auto* p : { &dry, &wet })
+    {
+        p->setCurrentProgram (8);
+        p->prepareToPlay (rate, 128);
+    }
+    setRealValue (wet, "reverb", 0.5f);
+    const auto dryStats = processTone (dry, rate, 24000, 0.12f, true);
+    const auto wetStats = processTone (wet, rate, 24000, 0.12f, true);
+    CHECK (dryStats.rightEnergy < 1.0e-10);
+    CHECK (wetStats.finite);
+    CHECK (wetStats.rightEnergy > 1.0e-4);
 }

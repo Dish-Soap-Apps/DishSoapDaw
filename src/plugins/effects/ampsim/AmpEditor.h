@@ -438,9 +438,12 @@ namespace dishsoap
             const bool modeledCab = ! userIr && cab > 0;
 
             // The same numbers the amp uses for each channel (AmpSimProcessor::processChunk).
-            static constexpr float inputCutoffs[] { 55.0f, 70.0f, 92.0f, 65.0f };
-            static constexpr float interCutoffs[] { 10000.0f, 7000.0f, 8500.0f, 5600.0f };
-            static constexpr float midFrequencies[] { 620.0f, 710.0f, 760.0f, 560.0f };
+            static constexpr float inputCutoffs[]    { 55.0f, 70.0f, 95.0f, 58.0f };
+            static constexpr float interHp1Cutoffs[] { 28.0f, 75.0f, 115.0f, 42.0f };
+            static constexpr float interHp2Cutoffs[] { 22.0f, 60.0f,  90.0f, 35.0f };
+            static constexpr float interCutoffs[]    { 10500.0f, 6400.0f, 5800.0f, 4800.0f };
+            static constexpr float midFrequencies[]  { 520.0f, 720.0f, 780.0f, 540.0f };
+            const float driveNorm = juce::jlimit (0.0f, 1.0f, raw ("drive") / 40.0f);
             const float bass = raw ("bass"), midDb = raw ("mid"), treble = raw ("treble");
             const float tight = raw ("tight"), boost = raw ("boost");
             const float cabLow = raw ("cablow"), cabHigh = raw ("cabhigh");
@@ -448,8 +451,13 @@ namespace dishsoap
             const double micBlend = raw ("micblend");
 
             // At the preamp's oversampled rate.
-            dsp::Biquad inHp, interLp, lastLp, dcBlock, lo, md, hi, pr, rs;
+            dsp::Biquad inHp, brightCap, interHp1, interHp2, interLp, lastLp, dcBlock, lo, md, hi, pr, rs;
             inHp.makeHighpass    (os, inputCutoffs[channel], 0.707f);
+            brightCap.makeHighShelf (os, channel == 0 ? 3100.0f : 2400.0f,
+                                     channel == 0 ? (2.0f * (1.0f - driveNorm))
+                                                  : (channel == 1 ? (3.2f * (1.0f - driveNorm)) : 0.0f));
+            interHp1.makeHighpass (os, interHp1Cutoffs[channel], 0.707f);
+            interHp2.makeHighpass (os, interHp2Cutoffs[channel], 0.707f);
             interLp.makeLowpass  (os, interCutoffs[channel], 0.707f);
             lastLp.makeLowpass   (os, interCutoffs[channel] * 0.92f, 0.707f);
             dcBlock.makeHighpass (os, 18.0f, 0.707f);
@@ -518,6 +526,9 @@ namespace dishsoap
                 if (boost > 0.0001f)
                     gain *= std::abs (1.0 + (highpassResponse (freq, 720.0, os) - 1.0) * (double) (boost * 0.98f));
                 const double inter = interLp.magnitude (freq, os);
+                if (channel == 0 || channel == 1)
+                    gain *= brightCap.magnitude (freq, os);
+                gain *= interHp1.magnitude (freq, os) * interHp2.magnitude (freq, os);
                 gain *= inter * inter * lastLp.magnitude (freq, os) * dcBlock.magnitude (freq, os);
                 gain *= lo.magnitude (freq, os) * md.magnitude (freq, os) * hi.magnitude (freq, os);
                 gain *= rs.magnitude (freq, os) * pr.magnitude (freq, os);
@@ -608,20 +619,24 @@ namespace dishsoap
             const float boost = raw ("boost");
             const float master = raw ("master");
             const float power = raw ("power");
-            static constexpr float firstStage[] { 0.72f, 1.0f, 1.28f, 1.75f };
-            static constexpr float secondStage[] { 0.58f, 0.85f, 1.08f, 1.34f };
-            static constexpr float thirdStage[] { 0.34f, 0.62f, 0.94f, 1.16f };
-            static constexpr float baseBias[] { 0.08f, 0.18f, 0.10f, 0.24f };
+            static constexpr float firstStage[]  { 0.72f, 1.02f, 1.24f, 1.72f };
+            static constexpr float secondStage[] { 0.56f, 0.88f, 1.12f, 1.36f };
+            static constexpr float thirdStage[]  { 0.34f, 0.66f, 0.96f, 1.18f };
+            static constexpr float baseBias[]    { 0.06f, 0.16f, 0.10f, 0.24f };
+            static constexpr float stageAsym[]   { 0.18f, 0.42f, 0.32f, 0.58f };
             const float offset = baseBias[channel] + bias * 0.24f;
             const float intoPreamp = inGain * (1.0f + boost * 1.65f) * drive;
             auto shape = [&] (float v)
             {
-                const float first = std::tanh (v * intoPreamp * firstStage[channel] + offset)
-                                  - std::tanh (offset);
-                const float second = std::tanh (first * secondStage[channel]);
-                const float thirdOffset = offset * (channel == 2 ? 0.22f : 0.38f);
-                float y = std::tanh (second * thirdStage[channel] + thirdOffset)
-                        - std::tanh (thirdOffset);
+                const float first = AmpSimProcessor::triodeShape (
+                    v * intoPreamp, firstStage[channel], offset, stageAsym[channel]);
+                const float second = AmpSimProcessor::triodeShape (
+                    first, secondStage[channel], -offset * 0.35f, stageAsym[channel] * 0.75f);
+                const float thirdOffset = offset * (channel == 2 ? 0.20f : 0.38f);
+                float y = AmpSimProcessor::triodeShape (
+                    second, thirdStage[channel], thirdOffset, stageAsym[channel] * 0.85f);
+                if (channel == 2)
+                    y = AmpSimProcessor::triodeShape (y, 1.06f, -0.05f, 0.22f);
                 y *= (0.18f + master * 1.82f) * std::min (1.0f, master / .08f);
                 const float powerGain = 0.92f + power * 3.1f;
                 const float upper = std::tanh (y * powerGain + 0.022f) - std::tanh (0.022f);
