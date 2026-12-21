@@ -1,5 +1,6 @@
 #include "AgentAnalysis.h"
 #include "AgentProtocol.h"
+#include "dsp/Biquad.h"
 #include "io/Loudness.h"
 #include "io/TruePeak.h"
 
@@ -41,6 +42,12 @@ namespace dishsoap::agent
         // scale sample by sample was counted many times and listed the same
         // start time over and over.
         double sumSquares = 0.0;
+        double sumLL = 0.0, sumRR = 0.0, sumLR = 0.0;
+        double sumMidSq = 0.0, sumSideSq = 0.0;
+        double lowLL = 0.0, lowRR = 0.0, lowLR = 0.0;
+        dsp::Biquad lowLpL, lowLpR;
+        lowLpL.makeLowpass (sampleRate, 150.0f, 0.707f);
+        lowLpR.makeLowpass (sampleRate, 150.0f, 0.707f);
         float peak = 0.0f;
         const int mergeGap = std::max (1, (int) std::lround (0.002 * sampleRate));
         int lastOver = -mergeGap - 1;
@@ -58,6 +65,23 @@ namespace dishsoap::agent
                     over = true;
                 }
             }
+            if (channels >= 2)
+            {
+                const double l = audio.getSample (0, i);
+                const double r = audio.getSample (1, i);
+                sumLL += l * l;
+                sumRR += r * r;
+                sumLR += l * r;
+                const double mid  = 0.5 * (l + r);
+                const double side = 0.5 * (l - r);
+                sumMidSq  += mid * mid;
+                sumSideSq += side * side;
+                const double ll = lowLpL.process ((float) l);
+                const double lr = lowLpR.process ((float) r);
+                lowLL += ll * ll;
+                lowRR += lr * lr;
+                lowLR += ll * lr;
+            }
             if (over)
             {
                 if (i - lastOver > mergeGap)
@@ -71,6 +95,27 @@ namespace dishsoap::agent
         }
         result.samplePeakDb = juce::Decibels::gainToDecibels ((double) peak);
         result.rmsDb = toDb (sumSquares / ((double) length * channels));
+        result.crestFactorDb = (peak > 1.0e-5f && result.rmsDb > -99.0)
+            ? std::max (0.0, result.samplePeakDb - result.rmsDb) : 0.0;
+        if (channels >= 2 && (sumLL + sumRR) / (double) length > 1.0e-8)
+        {
+            result.stereoValid = true;
+            const double denom = std::sqrt (sumLL * sumRR);
+            result.stereoCorrelation = denom > 1.0e-12
+                ? std::clamp (sumLR / denom, -1.0, 1.0) : 0.0;
+            const double lowDenom = std::sqrt (lowLL * lowRR);
+            result.lowEndCorrelation = lowDenom > 1.0e-10
+                ? std::clamp (lowLR / lowDenom, -1.0, 1.0) : 1.0;
+            const double midRms  = std::sqrt (sumMidSq  / (double) length);
+            const double sideRms = std::sqrt (sumSideSq / (double) length);
+            result.stereoWidth = (midRms + sideRms) > 1.0e-9
+                ? std::clamp (sideRms / (midRms + sideRms), 0.0, 1.0) : 0.0;
+            const double rmsL = std::sqrt (sumLL / (double) length);
+            const double rmsR = std::sqrt (sumRR / (double) length);
+            result.balanceDb = std::clamp (
+                juce::Decibels::gainToDecibels (rmsR + 1.0e-9) - juce::Decibels::gainToDecibels (rmsL + 1.0e-9),
+                -24.0, 24.0);
+        }
 
         // Averaged power spectrum of the mid (L+R)/2 signal: Hann-windowed
         // 8192-point frames, 50 % overlap.
@@ -177,6 +222,19 @@ namespace dishsoap::agent
             notes.add ("True peak exceeds 0 dBTP: inter-sample peaks can clip after conversion or encoding.");
         else if (a.truePeakDb > -1.0)
             notes.add ("True peak is above -1 dBTP, the ceiling most streaming loudness guidelines suggest.");
+        if (! silent && a.stereoValid)
+        {
+            if (a.stereoCorrelation < 0.0)
+                notes.add ("Stereo phase correlation is negative: left and right cancel when summed to mono; check panning, widening or polarity (Dish Soap Imager Invert L/R).");
+            else if (a.lowEndCorrelation < 0.5)
+                notes.add ("Low end below 150 Hz has weak phase correlation: consider Dish Soap Imager ('Bass Mono' or 'Sub Tight') to keep bass mono-safe.");
+            if (std::abs (a.balanceDb) > 2.5)
+                notes.add (a.balanceDb > 0.0
+                               ? "Stereo balance leans noticeably to the right (>" + juce::String (a.balanceDb, 1) + " dB)."
+                               : "Stereo balance leans noticeably to the left (>" + juce::String (-a.balanceDb, 1) + " dB).");
+            if (a.crestFactorDb > 0.0 && a.crestFactorDb < 4.5)
+                notes.add ("Crest factor is very low (<4.5 dB): the signal may be over-compressed or over-limited.");
+        }
 
         return Json()
             .set ("startSeconds", rounded (startSeconds, 3))
@@ -187,6 +245,12 @@ namespace dishsoap::agent
             .set ("truePeakDbtp", rounded (a.truePeakDb, 2))
             .set ("samplePeakDbfs", rounded (a.samplePeakDb, 2))
             .set ("rmsDbfs", rounded (a.rmsDb, 1))
+            .set ("crestFactorDb", silent ? juce::var() : rounded (a.crestFactorDb, 1))
+            .set ("stereo", (silent || ! a.stereoValid) ? juce::var() : juce::var (Json()
+                .set ("correlation", rounded (a.stereoCorrelation, 2))
+                .set ("lowEndCorrelation", rounded (a.lowEndCorrelation, 2))
+                .set ("width", rounded (a.stereoWidth, 2))
+                .set ("balanceDb", rounded (a.balanceDb, 1))))
             .set ("overFullScale", Json()
                 .set ("samples", (juce::int64) a.samplesOverFullScale)
                 .set ("regions", a.overFullScaleRegions)

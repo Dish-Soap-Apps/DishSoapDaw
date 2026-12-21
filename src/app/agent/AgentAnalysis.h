@@ -31,6 +31,15 @@ namespace dishsoap::agent
         std::vector<Band> octaveBands;            // 31.5 Hz .. 16 kHz
         double spectralCentroidHz = 0.0;
         double lowShare = 0.0, midShare = 0.0, highShare = 0.0;   // <250 Hz, 250 Hz-4 kHz, >4 kHz
+
+        // Stereo & dynamic diagnostics so agents can spot phase cancellation,
+        // lopsided panning, stereo-muddy sub bass, or over-compression.
+        bool   stereoValid = false;
+        double stereoCorrelation = 1.0;           // -1..+1
+        double lowEndCorrelation = 1.0;           // -1..+1 below 150 Hz
+        double stereoWidth = 0.0;                 // 0 (mono) .. 1 (pure side)
+        double balanceDb = 0.0;                   // R - L in dB (negative = louder left)
+        double crestFactorDb = 0.0;               // samplePeakDb - rmsDb
     };
 
     // Integrated loudness only (also reports the loudest 3 s window).

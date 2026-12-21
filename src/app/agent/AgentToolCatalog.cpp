@@ -203,8 +203,9 @@ namespace dishsoap::agent
                 "Analyse mix",
                 "Render a time range offline (the same path as Export) and measure it: integrated "
                 "loudness (LUFS, ITU-R BS.1770-4 gating), maximum short-term loudness, true peak "
-                "(dBTP), sample peak, samples over full scale with where they occur, and a coarse "
-                "octave-band spectrum. Values that silence cannot have are null. With tracks, each "
+                "(dBTP), sample peak, crest factor (dB), stereo correlation (full and below 150 Hz), "
+                "stereo width, L/R balance (dB), samples over full scale with where they occur, and "
+                "a coarse octave-band spectrum. Values that silence cannot have are null. With tracks, each "
                 "listed track is also rendered alone through its own routing and the master, as in "
                 "a stem export, without changing solo or mute. Dish Soap shows a progress window "
                 "and its output is silent while rendering; the playhead is put back afterwards. "

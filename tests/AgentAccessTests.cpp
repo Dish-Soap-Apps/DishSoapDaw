@@ -2332,3 +2332,46 @@ TEST_CASE ("list_installed_plugins and add_plugin expose bundled descriptions, t
     CHECK (prop (prop (added.value, "noteMap"), "36").toString() == "Kick");
     CHECK (prop (prop (added.value, "noteMap"), "38").toString() == "Snare");
 }
+
+TEST_CASE ("analyseMix reports stereo correlation, width, L/R balance, low-end correlation and crest factor",
+           "[agent][analysis][stereo]")
+{
+    constexpr double sr = 48000.0;
+    constexpr int len = 48000;
+
+    // 1. Out-of-phase 100 Hz bass tone -> negative correlation, negative lowEndCorrelation, width ~ 1, warning note.
+    juce::AudioBuffer<float> anti (2, len);
+    for (int i = 0; i < len; ++i)
+    {
+        const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 100.0f * (float) i / (float) sr);
+        anti.setSample (0, i, s);
+        anti.setSample (1, i, -s);
+    }
+    const auto antiRes = analyseMix (anti, sr);
+    CHECK (antiRes.stereoValid);
+    CHECK (antiRes.stereoCorrelation < -0.95);
+    CHECK (antiRes.lowEndCorrelation < -0.95);
+    CHECK (antiRes.stereoWidth > 0.95);
+    const auto antiJson = analysisToJson (antiRes, 0.0, 1.0, sr);
+    CHECK ((double) prop (prop (antiJson, "stereo"), "correlation") < -0.9);
+    bool hasPhaseWarning = false;
+    if (const auto* notes = prop (antiJson, "notes").getArray())
+        for (const auto& n : *notes)
+            if (n.toString().containsIgnoreCase ("phase correlation"))
+                hasPhaseWarning = true;
+    CHECK (hasPhaseWarning);
+
+    // 2. Left-heavy stereo signal (+6 dB louder left -> balanceDb ~ -6 dB).
+    juce::AudioBuffer<float> leftHeavy (2, len);
+    for (int i = 0; i < len; ++i)
+    {
+        const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / (float) sr);
+        leftHeavy.setSample (0, i, s);
+        leftHeavy.setSample (1, i, s * 0.5f);
+    }
+    const auto balRes = analyseMix (leftHeavy, sr);
+    CHECK (balRes.stereoValid);
+    CHECK_THAT (balRes.balanceDb, WithinAbs (-6.02, 0.2));
+    CHECK_THAT (antiRes.crestFactorDb, WithinAbs (3.01, 0.15));
+    CHECK_THAT (balRes.crestFactorDb, WithinAbs (5.05, 0.15));
+}
