@@ -980,20 +980,20 @@ namespace dishsoap
                 juce::String (addLayer ? "Add a layer to pad " : "Replace sample on pad ") + juce::String (sel + 1),
                 juce::File::getSpecialLocation (juce::File::userMusicDirectory), proc.formats.getWildcardForAllFormats());
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this, addLayer] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<DrumMachineEditor> (this), addLayer] (const juce::FileChooser& fc)
                 {
-                    if (! fc.getResult().existsAsFile()) return;
+                    if (safe == nullptr || ! fc.getResult().existsAsFile()) return;
                     if (addLayer)
                     {
-                        proc.addPadLayer (sel, fc.getResult());
-                        selectedLayer = juce::jmax (0, (int) proc.pad (sel).layers.size() - 1);
+                        safe->proc.addPadLayer (safe->sel, fc.getResult());
+                        safe->selectedLayer = juce::jmax (0, (int) safe->proc.pad (safe->sel).layers.size() - 1);
                     }
                     else
                     {
-                        proc.loadPadSample (sel, fc.getResult());
-                        selectedLayer = 0;
+                        safe->proc.loadPadSample (safe->sel, fc.getResult());
+                        safe->selectedLayer = 0;
                     }
-                    refresh();
+                    safe->refresh();
                 });
         }
 

@@ -1457,8 +1457,8 @@ namespace dishsoap
                 proc.formats.getWildcardForAllFormats());
             chooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectFiles,
-                [this] (const juce::FileChooser& fc)
-                { if (fc.getResult().existsAsFile()) proc.loadSampleFile (fc.getResult()); });
+                [safe = juce::Component::SafePointer<SamplerEditor> (this)] (const juce::FileChooser& fc)
+                { if (safe != nullptr && fc.getResult().existsAsFile()) safe->proc.loadSampleFile (fc.getResult()); });
         }
 
         void chooseZones()
@@ -1470,10 +1470,11 @@ namespace dishsoap
             chooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::canSelectMultipleItems,
-                [this] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<SamplerEditor> (this)] (const juce::FileChooser& fc)
                 {
+                    if (safe == nullptr) return;
                     const auto results = fc.getResults();
-                    if (! results.isEmpty()) proc.addZoneFiles (results);
+                    if (! results.isEmpty()) safe->proc.addZoneFiles (results);
                 });
         }
 
@@ -1484,10 +1485,10 @@ namespace dishsoap
                     juce::File::userMusicDirectory), "*.sfz");
             chooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectFiles,
-                [this] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<SamplerEditor> (this)] (const juce::FileChooser& fc)
                 {
-                    if (fc.getResult().existsAsFile())
-                        showImportResult ("SFZ", proc.importSfzFile (fc.getResult()));
+                    if (safe != nullptr && fc.getResult().existsAsFile())
+                        safe->showImportResult ("SFZ", safe->proc.importSfzFile (fc.getResult()));
                 });
         }
 
@@ -1498,10 +1499,10 @@ namespace dishsoap
                     juce::File::userMusicDirectory), "*.exs;*.exs24");
             chooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectFiles,
-                [this] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<SamplerEditor> (this)] (const juce::FileChooser& fc)
                 {
-                    if (fc.getResult().existsAsFile())
-                        showImportResult ("EXS", proc.importExsFile (fc.getResult()));
+                    if (safe != nullptr && fc.getResult().existsAsFile())
+                        safe->showImportResult ("EXS", safe->proc.importExsFile (fc.getResult()));
                 });
         }
 

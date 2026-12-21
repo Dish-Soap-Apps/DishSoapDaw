@@ -322,6 +322,7 @@ namespace dishsoap
         for (auto& v : voices) { v.voice.setOutputRate (sampleRate); v.active = false; }
 
         const int mb = juce::jmax (16, maxBlock);
+        preparedBlockSize = mb;
         panicSamples.assign ((size_t) mb, 0);
         for (auto& b : padBuf) b.setSize (2, mb);
         for (auto& padStages : padSaturation)
@@ -348,6 +349,8 @@ namespace dishsoap
         for (auto& step : uiPadStep) step.store (-1, std::memory_order_relaxed);
         recordedRead.store (0, std::memory_order_relaxed);
         recordedWrite.store (0, std::memory_order_relaxed);
+        uiTriggerRead.store (0, std::memory_order_relaxed);
+        uiTriggerWrite.store (0, std::memory_order_relaxed);
         recordedHitPulse.store (0, std::memory_order_relaxed);
     }
 
@@ -424,14 +427,12 @@ namespace dishsoap
         juce::ScopedNoDenormals noDenormals;
         buffer.clear();
 
-        const int numSamples = buffer.getNumSamples();
-        if (numSamples == 0) return;
-        std::fill_n (panicSamples.begin(), numSamples, (std::uint8_t) 0);
-        for (int p = 0; p < kBeatsPads; ++p) padBuf[(size_t) p].clear (0, numSamples);
-        revBus.clear (0, numSamples); delBus.clear (0, numSamples);
-
-        const int spb        = stepsPerBeat();
-        const float swing    = juce::jlimit (0.0f, 0.75f, swingParam->load());
+        const int totalSamples = buffer.getNumSamples();
+        if (totalSamples <= 0 || preparedBlockSize <= 0)
+        {
+            midi.clear();
+            return;
+        }
 
         // Transport: follow the host when it's playing, else our own Play button.
         double bpm = 120.0, hostPpq = 0.0;
@@ -443,6 +444,32 @@ namespace dishsoap
                 if (auto q = pos->getPpqPosition()) hostPpq = *q;
                 hostPlaying = pos->getIsPlaying();
             }
+
+        for (int start = 0; start < totalSamples; start += preparedBlockSize)
+        {
+            const int chunkSamples = juce::jmin (preparedBlockSize, totalSamples - start);
+            juce::AudioBuffer<float> chunk (buffer.getArrayOfWritePointers(),
+                                            buffer.getNumChannels(), start, chunkSamples);
+            processChunk (chunk, midi, start, totalSamples, bpm, hostPpq, hostPlaying);
+        }
+        midi.clear();
+    }
+
+    void BeatsProcessor::processChunk (juce::AudioBuffer<float>& buffer,
+                                       const juce::MidiBuffer& midi,
+                                       int chunkStart, int totalSamples,
+                                       double bpm, double hostPpq, bool hostPlaying)
+    {
+        const int numSamples = buffer.getNumSamples();
+        const int chunkEnd = chunkStart + numSamples;
+        const bool isLastChunk = chunkEnd >= totalSamples;
+        std::fill_n (panicSamples.begin(), numSamples, (std::uint8_t) 0);
+        for (int p = 0; p < kBeatsPads; ++p) padBuf[(size_t) p].clear (0, numSamples);
+        revBus.clear (0, numSamples); delBus.clear (0, numSamples);
+
+        const int spb        = stepsPerBeat();
+        const float swing    = juce::jlimit (0.0f, 0.75f, swingParam->load());
+
         const bool play = playParam->load() > 0.5f;
         const bool running = hostPlaying || play;
 
@@ -457,7 +484,7 @@ namespace dishsoap
         runningFlag.store (running, std::memory_order_relaxed);
 
         const double ppqPerSample = (bpm / 60.0) / hostRate;
-        const double startPpq = hostPlaying ? hostPpq : internalPpq;
+        const double startPpq = hostPlaying ? (hostPpq + (double) chunkStart * ppqPerSample) : internalPpq;
         const double endPpq   = startPpq + (double) numSamples * ppqPerSample;
         const double sequencerStepLength = 1.0 / (double) spb;
 
@@ -619,25 +646,43 @@ namespace dishsoap
             lastStepScheduled = -2000000000L;
         }
 
+        // Editor pad audition triggers queued from the message thread.
+        if (chunkStart == 0)
+        {
+            unsigned int read = uiTriggerRead.load (std::memory_order_relaxed);
+            const unsigned int write = uiTriggerWrite.load (std::memory_order_acquire);
+            while (read != write)
+            {
+                const auto trig = uiTriggerQueue[(size_t) read];
+                if (nev < (int) evs.size())
+                    evs[(size_t) nev++] = { 0, trig.pad, trig.velocity, 0.0f, {} };
+                read = (read + 1u) % (unsigned int) uiTriggerQueue.size();
+            }
+            uiTriggerRead.store (read, std::memory_order_release);
+        }
+
         // Live MIDI pad input (respects mute/solo).
         for (const auto meta : midi)
         {
+            if (chunkStart > 0 && meta.samplePosition < chunkStart) continue;
+            if (! isLastChunk && meta.samplePosition >= chunkEnd) break;
+            const int localPos = juce::jlimit (0, numSamples - 1, meta.samplePosition - chunkStart);
             const auto msg = meta.getMessage();
             if (msg.isAllSoundOff())
-                panicSamples[(size_t) juce::jlimit (0, numSamples - 1, meta.samplePosition)] = 1;
+                panicSamples[(size_t) localPos] = 1;
             if (! msg.isNoteOn()) continue;
             for (int p = 0; p < kBeatsPads; ++p)
                 if (pads[(size_t) p].note == msg.getNoteNumber())
                 {
                     if (pads[(size_t) p].muted || (solo && ! pads[(size_t) p].soloed)) break;
                     if (nev < (int) evs.size())
-                        evs[(size_t) nev++] = { meta.samplePosition, p,
+                        evs[(size_t) nev++] = { localPos, p,
                                                msg.getFloatVelocity(), 0.0f, {} };
                     if (running && recordParam->load() > 0.5f)
                     {
                         const int playingPattern = curPlayPattern.load (std::memory_order_relaxed);
                         const double eventPpq = startPpq
-                            + (double) meta.samplePosition * ppqPerSample;
+                            + (double) localPos * ppqPerSample;
                         const auto mapped = dsp::beatpattern::mapRecordedHit (
                             eventPpq, (double) patternOriginStep * sequencerStepLength,
                             sequencerStepLength, padCycleLength (playingPattern, p),
@@ -649,7 +694,6 @@ namespace dishsoap
                     break;
                 }
         }
-        midi.clear();
 
         // Sort by sample offset (small n; insertion sort).
         for (int i = 1; i < nev; ++i)
@@ -896,7 +940,16 @@ namespace dishsoap
 
     void BeatsProcessor::triggerPad (int padIndex, float velocity)
     {
-        startPad (padIndex, velocity);
+        if (! juce::isPositiveAndBelow (padIndex, kBeatsPads))
+            return;
+        const float clampedVel = juce::jlimit (0.0f, 1.0f, velocity);
+        const unsigned int write = uiTriggerWrite.load (std::memory_order_relaxed);
+        const unsigned int next = (write + 1u) % (unsigned int) uiTriggerQueue.size();
+        if (next != uiTriggerRead.load (std::memory_order_acquire))
+        {
+            uiTriggerQueue[(size_t) write] = { padIndex, clampedVel };
+            uiTriggerWrite.store (next, std::memory_order_release);
+        }
         if (recordParam->load() <= 0.5f
             || ! runningFlag.load (std::memory_order_relaxed))
             return;
@@ -909,7 +962,7 @@ namespace dishsoap
             stepLength, padCycleLength (playingPattern, padIndex),
             juce::jlimit (0, 2, (int) recordQuantParam->load()));
         applyRecordedHit (playingPattern, padIndex, mapped.index,
-                          juce::jlimit (1, 127, juce::roundToInt (velocity * 127.0f)),
+                          juce::jlimit (1, 127, juce::roundToInt (clampedVel * 127.0f)),
                           mapped.nudgePercent);
         recordedHitPulse.fetch_add (1, std::memory_order_relaxed);
         updateHostDisplay();
@@ -1000,6 +1053,7 @@ namespace dishsoap
         if (auto* params = xml->getChildByName ("PARAMS"))
             if (! restoreParameterStateXml (*params)) return;
 
+        suspendProcessing (true);
         int i = 0;
         for (auto* e : xml->getChildWithTagNameIterator ("Pad"))
         {
@@ -1098,8 +1152,6 @@ namespace dishsoap
             }
             ++pt;
         }
-        syncLengthParameterToEditPattern();
-
         // Song chain.
         if (auto* ce = xml->getChildByName ("Chain"))
         {
@@ -1109,6 +1161,8 @@ namespace dishsoap
                 if (toks[c].isNotEmpty()) songChain[(size_t) n++] = juce::jlimit (0, kBeatsPatterns - 1, toks[c].getIntValue());
             songLen.store (n, std::memory_order_relaxed);
         }
+        suspendProcessing (false);
+        syncLengthParameterToEditPattern();
         sendChangeMessage();
     }
 }

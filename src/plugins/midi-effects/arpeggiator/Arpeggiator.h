@@ -114,6 +114,7 @@ namespace dishsoap
             bool sounding = false;
         };
         std::array<Voice, 4> voices {};
+        juce::MidiBuffer passthrough;
         bool   longStep = true;          // swing parity
 
         // While the host transport plays, steps sit on the division's grid

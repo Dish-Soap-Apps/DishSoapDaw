@@ -4824,3 +4824,92 @@ TEST_CASE ("Rotary speaker accelerates smoothly and produces a moving stereo ima
     CHECK (rotary.currentHornHz() > 6.0f);
     CHECK (rotary.currentDrumHz() > 4.8f);
 }
+
+TEST_CASE ("SampleVoice granular mode releases cleanly even with loopUntilRelease")
+{
+    juce::AudioBuffer<float> sample (1, 48000);
+    for (int i = 0; i < 48000; ++i)
+        sample.setSample (0, i, 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / 48000.0f));
+
+    dsp::SampleVoice voice;
+    voice.setOutputRate (48000.0);
+
+    dsp::SampleSettings settings;
+    settings.granular = true;
+    settings.loop = true;
+    settings.loopUntilRelease = true;
+    settings.useSeparateLoopRange = true;
+    settings.loopStart01 = 0.1;
+    settings.loopEnd01 = 0.8;
+    settings.env = { 0.002f, 0.01f, 1.0f, 0.02f };
+
+    voice.start (&sample, 48000.0, 60, 1.0f, settings);
+    juce::AudioBuffer<float> out (2, 256);
+    for (int b = 0; b < 10; ++b)
+    {
+        out.clear();
+        voice.renderAdd (out, 0, 256);
+    }
+    REQUIRE (voice.isActive());
+
+    voice.stop (true);
+    for (int b = 0; b < 40 && voice.isActive(); ++b)
+    {
+        out.clear();
+        voice.renderAdd (out, 0, 256);
+    }
+    CHECK_FALSE (voice.isActive());
+}
+
+TEST_CASE ("RadioSimulator and Reverb invalidate cached filter coefficients across sample-rate changes")
+{
+    dsp::RadioSimulator radio;
+    dsp::RadioParams rp;
+    rp.model = dsp::RadioModel::custom;
+    rp.lowCutHz = 300.0f;
+    rp.highCutHz = 3000.0f;
+    rp.noise = 0.0f;
+    rp.staticAmount = 0.0f;
+    rp.hum = 0.0f;
+
+    radio.prepare (44100.0);
+    for (int i = 0; i < 512; ++i)
+        (void) radio.process (0.2f * std::sin (0.1f * (float) i), 0.2f * std::sin (0.1f * (float) i), rp);
+
+    // Re-prepare at 96 kHz with the exact same cutoff parameters; output must match a fresh 96 kHz instance.
+    radio.prepare (96000.0);
+    dsp::RadioSimulator fresh;
+    fresh.prepare (96000.0);
+    float maxDiff = 0.0f;
+    for (int i = 0; i < 1024; ++i)
+    {
+        const float x = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * (float) i / 96000.0f);
+        const auto a = radio.process (x, x, rp);
+        const auto b = fresh.process (x, x, rp);
+        maxDiff = std::max (maxDiff, std::abs (a.left - b.left));
+    }
+    CHECK (maxDiff < 1.0e-5f);
+
+    dsp::Reverb rev, freshRev;
+    rev.prepare (44100.0);
+    rev.setLowCut (400.0f);
+    for (int i = 0; i < 256; ++i)
+    {
+        float l = 0.2f, r = 0.2f;
+        rev.process (l, r);
+    }
+    rev.prepare (96000.0);
+    rev.setLowCut (400.0f);
+    freshRev.prepare (96000.0);
+    freshRev.setLowCut (400.0f);
+    float revDiff = 0.0f;
+    for (int i = 0; i < 1024; ++i)
+    {
+        float l1 = i == 0 ? 1.0f : 0.0f, r1 = l1;
+        float l2 = l1, r2 = l1;
+        rev.process (l1, r1);
+        freshRev.process (l2, r2);
+        revDiff = std::max (revDiff, std::abs (l1 - l2));
+    }
+    CHECK (revDiff < 1.0e-5f);
+}

@@ -140,6 +140,8 @@ namespace dishsoap
 
     private:
         static juce::AudioProcessorValueTreeState::ParameterLayout layout();
+        void processChunk (juce::AudioBuffer<float>& chunk, const juce::MidiBuffer& midi,
+                           int chunkStart, int totalSamples);
         void startPad (int padIndex, float velocity, int sampleOffset);
         void renderVoices (juce::AudioBuffer<float>&, int start, int num);
         juce::String capturePadPresetState (bool includeSamples = false) const;
@@ -166,6 +168,10 @@ namespace dishsoap
         std::array<dsp::Biquad, 2> sendDelayTone;
         std::array<std::atomic<float>, kNumPads> padFlash {};
         std::array<std::atomic<float>, kNumPads> padPeak {};   // for the editor's signal-path read-out only
+        struct UiTrigger { int pad = 0; float velocity = 0.8f; };
+        std::array<UiTrigger, 64> uiTriggerQueue {};
+        std::atomic<unsigned int> uiTriggerWrite { 0 }, uiTriggerRead { 0 };
+        int preparedBlockSize = 0;
         juce::uint32 ageCounter = 0;
         std::atomic<float>* levelParam = nullptr;
         std::atomic<float>* reverbDecayParam = nullptr;

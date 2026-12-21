@@ -66,6 +66,7 @@ namespace dishsoap
     void NoteFilterProcessor::prepareToPlay (double, int)
     {
         for (auto& channel : mappedNotes) channel.fill (-1);
+        for (auto& channel : outputRefCount) channel.fill (0);
         for (auto& channel : heldKeys) channel.fill (false);
         uiInputNote.store (-1); uiOutputNote.store (-1); uiPassed.store (false);
         uiLastReason.store (0);
@@ -126,7 +127,13 @@ namespace dishsoap
                 const int channel = message.getChannel();
                 const int inputNote = message.getNoteNumber();
                 auto& mapped = mappedNotes[(size_t) (channel - 1)][(size_t) inputNote];
-                if (mapped >= 0) midi.addEvent (juce::MidiMessage::noteOff (channel, mapped), at);
+                auto& refCounts = outputRefCount[(size_t) (channel - 1)];
+                if (mapped >= 0)
+                {
+                    if (refCounts[(size_t) mapped] > 0) --refCounts[(size_t) mapped];
+                    if (refCounts[(size_t) mapped] == 0)
+                        midi.addEvent (juce::MidiMessage::noteOff (channel, mapped), at);
+                }
                 mapped = -1;
                 const int velocity = juce::jlimit (1, 127, juce::roundToInt (message.getFloatVelocity() * 127.0f));
                 int outputNote = -1;
@@ -143,6 +150,7 @@ namespace dishsoap
                     noteOn.setNoteNumber (outputNote);
                     midi.addEvent (noteOn, at);
                     mapped = outputNote;
+                    ++refCounts[(size_t) outputNote];
                 }
                 uiInputNote.store (inputNote, std::memory_order_relaxed);
                 uiOutputNote.store (outputNote, std::memory_order_relaxed);
@@ -161,20 +169,27 @@ namespace dishsoap
             }
             else if (message.isNoteOff())
             {
-                heldKeys[(size_t) (message.getChannel() - 1)][(size_t) message.getNoteNumber()] = false;
+                const int channel = message.getChannel();
+                heldKeys[(size_t) (channel - 1)][(size_t) message.getNoteNumber()] = false;
                 keysChanged = true;
-                auto& mapped = mappedNotes[(size_t) (message.getChannel() - 1)][(size_t) message.getNoteNumber()];
+                auto& mapped = mappedNotes[(size_t) (channel - 1)][(size_t) message.getNoteNumber()];
+                auto& refCounts = outputRefCount[(size_t) (channel - 1)];
                 if (mapped >= 0)
                 {
-                    auto noteOff = message;
-                    noteOff.setNoteNumber (mapped);
-                    midi.addEvent (noteOff, at);
+                    if (refCounts[(size_t) mapped] > 0) --refCounts[(size_t) mapped];
+                    if (refCounts[(size_t) mapped] == 0)
+                    {
+                        auto noteOff = message;
+                        noteOff.setNoteNumber (mapped);
+                        midi.addEvent (noteOff, at);
+                    }
                     mapped = -1;
                 }
             }
             else if (message.isAllNotesOff() || message.isAllSoundOff())
             {
                 mappedNotes[(size_t) (message.getChannel() - 1)].fill (-1);
+                outputRefCount[(size_t) (message.getChannel() - 1)].fill (0);
                 heldKeys[(size_t) (message.getChannel() - 1)].fill (false);
                 keysChanged = true;
                 midi.addEvent (message, at);

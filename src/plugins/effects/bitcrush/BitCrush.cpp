@@ -76,8 +76,11 @@ namespace dishsoap
         for (auto& f : lp) f.reset();
         lastCut = lastReso = -1.0f;
         mix.reset (sampleRate, 0.01);
+        mix.setCurrentAndTargetValue (mixParam->load());
         level.reset (sampleRate, 0.01);
+        level.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levelParam->load()));
         noiseAmt.reset (sampleRate, 0.01);
+        noiseAmt.setCurrentAndTargetValue (noiseParam->load());
         noisePresence.prepare (sampleRate);
         for (auto& v : scopeIn)  v.store (0.0f, std::memory_order_relaxed);
         for (auto& v : scopeOut) v.store (0.0f, std::memory_order_relaxed);

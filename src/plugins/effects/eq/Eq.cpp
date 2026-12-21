@@ -219,15 +219,28 @@ namespace dishsoap
         analyser.pushBlock (main);
 
         bool exactIdentity = hpP->load() <= 20.5f && lpP->load() >= 19900.0f
-                             && std::abs (outputP->load()) < 1.0e-6f;
+                             && std::abs (outputP->load()) < 1.0e-6f
+                             && ! outputS.isSmoothing()
+                             && std::abs (outputS.getCurrentValue() - 1.0f) < 1.0e-5f;
         for (int band = 0; band < kNumBands; ++band)
             exactIdentity = exactIdentity
                 && bandType (band) != BandType::notch
                 && std::abs (gainP[(size_t) band]->load()) < 1.0e-6f
+                && ! gS[band].isSmoothing()
+                && std::abs (gS[band].getCurrentValue()) < 1.0e-5f
                 && std::abs (dynRangeP[(size_t) band]->load()) < 0.05f;
 
         if (exactIdentity)
         {
+            // Keep frequency/Q smoothers tracking current parameters even while
+            // flat so waking a band never jumps from stale values.
+            for (int band = 0; band < kNumBands; ++band)
+            {
+                fS[band].setCurrentAndTargetValue (freqP[(size_t) band]->load());
+                gS[band].setCurrentAndTargetValue (0.0f);
+                qS[band].setCurrentAndTargetValue (qP[(size_t) band]->load());
+            }
+            outputS.setCurrentAndTargetValue (1.0f);
             if (! identityBypass)
             {
                 for (auto& channel : bands) for (auto& filter : channel) filter.reset();

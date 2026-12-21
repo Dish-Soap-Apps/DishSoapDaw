@@ -44,6 +44,11 @@ namespace dishsoap::dsp
             // The receiver's noise falls 80 dB in about half a second once
             // the input goes silent.
             presenceRelease = (float) std::exp (std::log (1.0e-4) / (0.5 * sampleRate));
+            envAttackCoeff  = 1.0f - std::exp (-1.0f / (0.00188f * (float) sampleRate));
+            envReleaseCoeff = 1.0f - std::exp (-1.0f / (0.0189f  * (float) sampleRate));
+            gateOpenCoeff   = 1.0f - std::exp (-1.0f / (0.00064f * (float) sampleRate));
+            gateCloseCoeff  = 1.0f - std::exp (-1.0f / (0.00647f * (float) sampleRate));
+            lastLow = lastHigh = -1.0f;
             reset();
             updateFilters (80.0f, 15000.0f);
         }
@@ -93,7 +98,7 @@ namespace dishsoap::dsp
             else
                 presence = presence > 1.0e-4f ? presence * presenceRelease : 0.0f;
 
-            const float envCoeff = detector > envelope ? 0.012f : 0.0012f;
+            const float envCoeff = detector > envelope ? envAttackCoeff : envReleaseCoeff;
             envelope += envCoeff * (detector - envelope);
 
             const auto character = modelCharacter (p.model);
@@ -136,7 +141,7 @@ namespace dishsoap::dsp
                 gate = 1.0f;
             else
             {
-                const float gateCoeff = gateTarget > gate ? 0.035f : 0.0035f;
+                const float gateCoeff = gateTarget > gate ? gateOpenCoeff : gateCloseCoeff;
                 gate += gateCoeff * (gateTarget - gate);
             }
 
@@ -148,9 +153,14 @@ namespace dishsoap::dsp
             const float staticRate = p.staticAmount * p.staticAmount
                                    + (character.staticFloor + distance * 0.12f) * staticKnob;
             if (burstSamples <= 0 && uniform() < staticRate * 7.0f / (float) sampleRate)
-                burstSamples = 8 + (int) (uniform() * (20.0f + staticRate * 180.0f));
-            const float burst = burstSamples-- > 0
-                ? bipolar() * (0.18f + staticRate * 0.75f) : 0.0f;
+                burstSamples = std::max (1, (int) ((8.0f + uniform() * (20.0f + staticRate * 180.0f))
+                                                   * (float) (sampleRate / 44100.0)));
+            float burst = 0.0f;
+            if (burstSamples > 0)
+            {
+                --burstSamples;
+                burst = bipolar() * (0.18f + staticRate * 0.75f);
+            }
 
             RadioFrame out;
             for (int ch = 0; ch < 2; ++ch)
@@ -255,6 +265,8 @@ namespace dishsoap::dsp
         float lastLow = -1.0f, lastHigh = -1.0f;
         float envelope = 0.0f, gate = 0.0f;
         float presence = 0.0f, presenceRelease = 0.9997f;   // input-follower for the added noise
+        float envAttackCoeff = 0.012f, envReleaseCoeff = 0.0012f;
+        float gateOpenCoeff  = 0.035f, gateCloseCoeff  = 0.0035f;
         double carrierPhase = 0.0, flutterPhase = 0.0, humPhase = 0.0;
         int burstSamples = 0;
         uint32_t rngState = 0x91e10da5u;

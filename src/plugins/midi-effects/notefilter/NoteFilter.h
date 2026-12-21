@@ -43,6 +43,7 @@ namespace dishsoap
         std::atomic<float>* scaleParam = nullptr;
         std::atomic<float>* policyParam = nullptr;
         std::array<std::array<int, 128>, 16> mappedNotes {};
+        std::array<std::array<int, 128>, 16> outputRefCount {};
         std::array<std::array<bool, 128>, 16> heldKeys {};   // display only: the keys down coming in
         void publishKeys() noexcept;
     };

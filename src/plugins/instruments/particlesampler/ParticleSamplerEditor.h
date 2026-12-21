@@ -781,12 +781,14 @@ namespace dishsoap
                 "*.wav;*.aif;*.aiff;*.flac");
             int flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
             if (multiple) flags |= juce::FileBrowserComponent::canSelectMultipleItems;
-            chooser->launchAsync (flags, [this, multiple] (const juce::FileChooser& selected)
+            chooser->launchAsync (flags,
+                [safe = juce::Component::SafePointer<ParticleSamplerEditor> (this), multiple] (const juce::FileChooser& selected)
             {
+                if (safe == nullptr) return;
                 const auto files = selected.getResults();
                 if (files.isEmpty()) return;
-                if (multiple) particle.addZoneFiles (files);
-                else particle.loadSampleFile (files[0]);
+                if (multiple) safe->particle.addZoneFiles (files);
+                else safe->particle.loadSampleFile (files[0]);
             });
         }
 

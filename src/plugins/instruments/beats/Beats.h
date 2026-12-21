@@ -188,6 +188,9 @@ namespace dishsoap
         void queueRecordedHit (int pattern, int padIndex, int stepIndex,
                                int velocity, int nudge) noexcept;
         void applyFactoryPresetExtraState (const juce::String&) override;
+        void processChunk (juce::AudioBuffer<float>& chunk, const juce::MidiBuffer& midi,
+                           int chunkStart, int totalSamples,
+                           double bpm, double hostPpq, bool hostPlaying);
         void startPad (int padIndex, float velocity, float stepPitch = 0.0f,
                        const dsp::StepLocks* locks = nullptr);
         void renderVoices (int start, int num);     // renders each voice into its pad buffer
@@ -254,6 +257,10 @@ namespace dishsoap
         };
         std::array<RecordedHit, 512> recordedHitQueue {};
         std::atomic<unsigned int> recordedWrite { 0 }, recordedRead { 0 };
+        struct UiTrigger { int pad = 0; float velocity = 0.8f; };
+        std::array<UiTrigger, 64> uiTriggerQueue {};
+        std::atomic<unsigned int> uiTriggerWrite { 0 }, uiTriggerRead { 0 };
+        int preparedBlockSize = 0;
         std::atomic<int> recordedHitPulse { 0 };
         std::atomic<double> publishedPpq { 0.0 };
         std::atomic<double> publishedOriginPpq { 0.0 };

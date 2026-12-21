@@ -71,8 +71,11 @@ namespace dishsoap
         for (auto& x : xo) x.reset();
         lastXLo = lastXHi = -1.0f;
         corrSmoothed = 1.0f;
-        wLoS.reset (sampleRate, 0.02); wMidS.reset (sampleRate, 0.02);
-        wHiS.reset (sampleRate, 0.02); gainS.reset (sampleRate, 0.02);
+        const bool mono = monoParam->load() > 0.5f;
+        wLoS.reset  (sampleRate, 0.02); wLoS.setCurrentAndTargetValue  (mono ? 0.0f : wLoParam->load());
+        wMidS.reset (sampleRate, 0.02); wMidS.setCurrentAndTargetValue (mono ? 0.0f : wMidParam->load());
+        wHiS.reset  (sampleRate, 0.02); wHiS.setCurrentAndTargetValue  (mono ? 0.0f : wHiParam->load());
+        gainS.reset (sampleRate, 0.02); gainS.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (gainParam->load()));
         for (auto& v : scopeInL) v.store (0.0f, std::memory_order_relaxed);
         for (auto& v : scopeInR) v.store (0.0f, std::memory_order_relaxed);
         for (auto& v : scopeL) v.store (0.0f, std::memory_order_relaxed);

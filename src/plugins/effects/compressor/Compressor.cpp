@@ -74,6 +74,7 @@ namespace dishsoap
         follower.prepare (sampleRate);
         follower.reset();
         makeup.reset (sampleRate, 0.01);
+        makeup.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (makeupParam->load()));
         for (auto& f : scHP) f.reset();
         lastScFreq = -1.0f;   // force a rebuild at the new rate
 
@@ -131,7 +132,7 @@ namespace dishsoap
         const int numSamples  = main.getNumSamples();
         const int numChannels = juce::jmin (main.getNumChannels(), 2);
 
-        float blockGr = 0.0f, blockInDb = -100.0f;   // track the block's peak reduction
+        float blockGr = 0.0f, blockInDb = -100.0f, blockPeakInDb = -100.0f;   // track the block's peak reduction
 
         for (int n = 0; n < numSamples; ++n)
         {
@@ -188,12 +189,12 @@ namespace dishsoap
                 hopCounter = 0; hopIn = hopOut = hopGr = 0.0f;
             }
 
+            blockPeakInDb = juce::jmax (blockPeakInDb, levelDb);
             if (grDb < blockGr) { blockGr = grDb; blockInDb = levelDb; }
         }
 
         uiGrDb.store (blockGr, std::memory_order_relaxed);
-        if (blockInDb > -99.0f)
-            uiInputDb.store (blockInDb, std::memory_order_relaxed);
+        uiInputDb.store (blockGr < 0.0f ? blockInDb : blockPeakInDb, std::memory_order_relaxed);
     }
 }
 

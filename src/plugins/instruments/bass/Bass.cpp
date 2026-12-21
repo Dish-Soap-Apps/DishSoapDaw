@@ -137,7 +137,7 @@ namespace dishsoap
         stereoDelay.assign (static_cast<size_t> (std::ceil (sr * .03)), 0);
         held.fill (false); sustained.fill (false); noteOrder.fill (0); noteVelocity.fill (0);
         activeNote = -1; gateOpen = sustainDown = false; stereoWrite = scopeDivider = 0;
-        punchAge = 1; pickState = bodyState = growlState = stereoState = dcInput = dcOutput = lastEnergy = 0;
+        punchAge = 1; chorusPhase = 0.0; pickState = bodyState = growlState = stereoState = dcInput = dcOutput = lastEnergy = 0;
         smoothersReady = false; pullParameters();
         const std::array<std::pair<juce::SmoothedValue<float>*, float>, 11> smoothers {{
             { &subSmooth, sub }, { &detuneSmooth, detune }, { &cutoffSmooth, cutoff },
@@ -223,11 +223,14 @@ namespace dishsoap
         {
             const int note = message.getNoteNumber(); held[(size_t) note] = true; sustained[(size_t) note] = false;
             noteOrder[(size_t) note] = ++orderCounter; currentChannel = message.getChannel();
+            noteVelocity[(size_t) note] = message.getFloatVelocity();
             // Legato joins notes that overlap: only while a note is still held
             // (the gate is open). A note after a gap, even one landing in the
             // previous note's release, starts fresh; treating the release as
             // "playing" skipped its attack and let it fade out with the old note.
-            const int selected = selectNote(); beginNote (selected, message.getFloatVelocity(), gateOpen);
+            const int selected = selectNote();
+            if (! gateOpen || selected != activeNote || selected == note)
+                beginNote (selected, noteVelocity[(size_t) selected], gateOpen);
         }
         else if (message.isNoteOff())
         {
@@ -326,11 +329,20 @@ namespace dishsoap
             float mono = low * amp * velocityGain;
             const float dcBlocked = mono - dcInput + outputDcCoefficient() * dcOutput; dcInput = mono; dcOutput = dcBlocked; mono = dcBlocked;
             stereoState += .035f * ((mono - bodyState * amp) - stereoState);
-            const float chorusDelaySamples = (2.5f + smoothedChorus * (2.5f + 2.0f * std::sin (punchAge * 1.7f))) * static_cast<float> (sr) * .001f;
-            int read = stereoWrite - static_cast<int> (chorusDelaySamples);
-            while (read < 0) read += static_cast<int> (stereoDelay.size());
-            const float delayed = stereoDelay[(size_t) read]; stereoDelay[(size_t) stereoWrite] = stereoState;
-            if (++stereoWrite >= static_cast<int> (stereoDelay.size())) stereoWrite = 0;
+            chorusPhase += 1.7 / sr;
+            if (chorusPhase >= juce::MathConstants<double>::twoPi)
+                chorusPhase -= juce::MathConstants<double>::twoPi;
+            const float chorusDelaySamples = (2.5f + smoothedChorus * (2.5f + 2.0f * std::sin (static_cast<float> (chorusPhase)))) * static_cast<float> (sr) * .001f;
+            const int delaySize = static_cast<int> (stereoDelay.size());
+            const int delayInt = static_cast<int> (std::floor (chorusDelaySamples));
+            const float delayFrac = chorusDelaySamples - static_cast<float> (delayInt);
+            int read0 = stereoWrite - delayInt;
+            while (read0 < 0) read0 += delaySize;
+            int read1 = read0 - 1;
+            if (read1 < 0) read1 += delaySize;
+            const float delayed = stereoDelay[(size_t) read0] * (1.0f - delayFrac) + stereoDelay[(size_t) read1] * delayFrac;
+            stereoDelay[(size_t) stereoWrite] = stereoState;
+            if (++stereoWrite >= delaySize) stereoWrite = 0;
             const float side = (stereoState - delayed) * smoothedWidth * .42f;
             const float left = protect ((mono + side) * outputGain);
             const float right = protect ((mono - side) * outputGain);

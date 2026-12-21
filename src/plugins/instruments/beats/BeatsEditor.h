@@ -926,7 +926,11 @@ namespace dishsoap
             chooser = std::make_unique<juce::FileChooser> ("Load a sample for pad " + juce::String (sel + 1),
                 juce::File::getSpecialLocation (juce::File::userMusicDirectory), proc.formats.getWildcardForAllFormats());
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) proc.loadPadSample (sel, fc.getResult()); });
+                [safe = juce::Component::SafePointer<BeatsEditor> (this)] (const juce::FileChooser& fc)
+                {
+                    if (safe != nullptr && fc.getResult().existsAsFile())
+                        safe->proc.loadPadSample (safe->sel, fc.getResult());
+                });
         }
 
         void chopFile()
@@ -934,12 +938,12 @@ namespace dishsoap
             chooser = std::make_unique<juce::FileChooser> ("Chop a loop across pads (from the selected pad)",
                 juce::File::getSpecialLocation (juce::File::userMusicDirectory), proc.formats.getWildcardForAllFormats());
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<BeatsEditor> (this)] (const juce::FileChooser& fc)
                 {
-                    if (! fc.getResult().existsAsFile()) return;
-                    const int slices = juce::jmax (1, slicesBox.getText().getIntValue());
-                    proc.chopSample (fc.getResult(), slices, transientButton.getToggleState(), sel);
-                    refresh();
+                    if (safe == nullptr || ! fc.getResult().existsAsFile()) return;
+                    const int slices = juce::jmax (1, safe->slicesBox.getText().getIntValue());
+                    safe->proc.chopSample (fc.getResult(), slices, safe->transientButton.getToggleState(), safe->sel);
+                    safe->refresh();
                 });
         }
 

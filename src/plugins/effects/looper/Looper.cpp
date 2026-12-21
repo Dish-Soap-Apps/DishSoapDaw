@@ -126,8 +126,44 @@ namespace dishsoap
         {
             double ppq=ppqStart+n*ppqPerSample;if(pendingRecord&&ppq+1e-9>=pendingRecordPpq)beginRecording(bpm);float inputGain=inputSmooth.getNextValue(),overdubLevel=overdubSmooth.getNextValue(),decay=decaySmooth.getNextValue(),mutation=mutationSmooth.getNextValue(),wow=wowSmooth.getNextValue(),tone=toneSmooth.getNextValue(),drive=driveSmooth.getNextValue(),mix=mixSmooth.getNextValue(),output=outputSmooth.getNextValue();std::array<float,2>dry{};for(int c=0;c<channels;++c){dry[(size_t)c]=main.getSample(c,n);inPeak=juce::jmax(inPeak,std::abs(dry[(size_t)c]));}
             if(recording){for(int c=0;c<2;++c){float v=dry[(size_t)juce::jmin(c,channels-1)]*inputGain;loopBuffer[(size_t)c][(size_t)recordPosition]=v;}int bucket=recordPosition*waveformPoints/juce::jmax(1,targetRecordSamples);if(bucket<waveformPoints){float v=std::abs((float)loopBuffer[0][(size_t)recordPosition]);uiWaveform[(size_t)bucket].store(juce::jmax(v,uiWaveform[(size_t)bucket].load()));}if(++recordPosition>=targetRecordSamples)finishRecording();}
-            std::array<float,2>wet{};if(playing&&loopLength>1){float direction=reverseParam->load()>.5f?-1.0f:1.0f;float speed=(halfSpeedParam->load()>.5f?.5f:1.0f);if(followTempoParam->load()>.5f)speed*=(float)(bpm/recordedBpm);speed*=(float)(sourceRate/sr);double phase=playPosition/(double)loopLength;double warp=std::sin(juce::MathConstants<double>::twoPi*(phase*7.0+(mutationSeed&255u)/255.0))*mutation*loopLength*.018;double wobble=std::sin(wowPhase)*wow*sourceRate*.0025;double readPosition=playPosition+warp+wobble;for(int c=0;c<2;++c)wet[(size_t)c]=readCubicWrapped(loopBuffer[(size_t)c],loopLength,readPosition)*playbackDecayGain;if(overdubbing){int index=juce::jlimit(0,loopLength-1,(int)std::floor(playPosition));if(index!=lastBackupIndex&&backupCount<loopLength){for(int c=0;c<2;++c)undoBuffer[(size_t)c][(size_t)index]=loopBuffer[(size_t)c][(size_t)index];lastBackupIndex=index;if(++backupCount>=loopLength){undoAvailable=true;uiUndoAvailable.store(true);}}for(int c=0;c<2;++c){float in=dry[(size_t)juce::jmin(c,channels-1)]*inputGain;loopBuffer[(size_t)c][(size_t)index]=protect(loopBuffer[(size_t)c][(size_t)index]*decay+in*overdubLevel);}}
-                float perSampleDecay=std::pow(juce::jmax(.5f,decay),std::abs(speed)/(float)loopLength);playbackDecayGain*=perSampleDecay;playPosition+=direction*speed;while(playPosition>=loopLength)playPosition-=loopLength;while(playPosition<0)playPosition+=loopLength;wowPhase+=juce::MathConstants<double>::twoPi*.37/sr;if(wowPhase>juce::MathConstants<double>::twoPi)wowPhase-=juce::MathConstants<double>::twoPi;uiPosition.store((float)(playPosition/loopLength));}
+            std::array<float,2>wet{};if(playing&&loopLength>1){float direction=reverseParam->load()>.5f?-1.0f:1.0f;float speed=(halfSpeedParam->load()>.5f?.5f:1.0f);if(followTempoParam->load()>.5f)speed*=(float)(bpm/recordedBpm);speed*=(float)(sourceRate/sr);double phase=playPosition/(double)loopLength;double warp=std::sin(juce::MathConstants<double>::twoPi*(phase*7.0+(mutationSeed&255u)/255.0))*mutation*loopLength*.018;double wobble=std::sin(wowPhase)*wow*sourceRate*.0025;double readPosition=playPosition+warp+wobble;for(int c=0;c<2;++c)wet[(size_t)c]=readCubicWrapped(loopBuffer[(size_t)c],loopLength,readPosition)*playbackDecayGain;
+                if(overdubbing){
+                    const int index=juce::jlimit(0,loopLength-1,(int)std::floor(playPosition));
+                    const bool newCell=(index!=lastBackupIndex);
+                    const int stepSign=direction>=0.0f?1:-1;
+                    // Cover stepped cells when speed > 1 and avoid double-decaying on repeated visits when speed < 1.
+                    auto writeCell=[&](int cell,bool applyDecay,float weight){
+                        if(applyDecay&&backupCount<loopLength){
+                            for(int c=0;c<2;++c)undoBuffer[(size_t)c][(size_t)cell]=loopBuffer[(size_t)c][(size_t)cell];
+                            if(++backupCount>=loopLength){undoAvailable=true;uiUndoAvailable.store(true);}
+                        }
+                        for(int c=0;c<2;++c){
+                            const float in=dry[(size_t)juce::jmin(c,channels-1)]*inputGain;
+                            const float base=applyDecay?(float)loopBuffer[(size_t)c][(size_t)cell]*decay:(float)loopBuffer[(size_t)c][(size_t)cell];
+                            loopBuffer[(size_t)c][(size_t)cell]=protect(base+in*overdubLevel*weight);
+                        }
+                    };
+                    if(newCell){
+                        if(lastBackupIndex>=0){
+                            int gap=(index-lastBackupIndex)*stepSign;
+                            if(gap<0)gap+=loopLength;
+                            if(gap>1&&gap<=8){
+                                for(int s=1;s<gap;++s){
+                                    int mid=(lastBackupIndex+s*stepSign)%loopLength;
+                                    if(mid<0)mid+=loopLength;
+                                    writeCell(mid,true,1.0f);
+                                }
+                            }
+                        }
+                        const float firstWeight=juce::jmin(1.0f,std::abs(speed));
+                        writeCell(index,true,firstWeight);
+                        lastBackupIndex=index;
+                    }else{
+                        writeCell(index,false,juce::jmin(1.0f,std::abs(speed)));
+                    }
+                }
+                if(!overdubbing){float perSampleDecay=std::pow(juce::jmax(.5f,decay),std::abs(speed)/(float)loopLength);playbackDecayGain*=perSampleDecay;}
+                playPosition+=direction*speed;while(playPosition>=loopLength)playPosition-=loopLength;while(playPosition<0)playPosition+=loopLength;wowPhase+=juce::MathConstants<double>::twoPi*.37/sr;if(wowPhase>juce::MathConstants<double>::twoPi)wowPhase-=juce::MathConstants<double>::twoPi;uiPosition.store((float)(playPosition/loopLength));}
             float toneCoeff=1-std::exp(-juce::MathConstants<float>::twoPi*tone/(float)sr);for(int c=0;c<channels;++c){toneState[(size_t)c]+=toneCoeff*(wet[(size_t)c]-toneState[(size_t)c]);float shaped=std::tanh(toneState[(size_t)c]*(1+drive*6))/(1+drive*.65f);float result;if(loopLength<=1||(!playing&&!recording))result=dry[(size_t)c]*output;else if(mix<=1e-6f)result=dry[(size_t)c]*output;else{/* What you play always comes through; the control sets how loud the loop is under it. (As a blend, its default of 1 muted the playing while a loop ran.) */ float combined=dry[(size_t)c]+shaped*mix;float blocked=combined-dcInput[(size_t)c]+outputDcCoefficient()*dcOutput[(size_t)c];dcInput[(size_t)c]=combined;dcOutput[(size_t)c]=blocked;result=blocked*output;}result=protect(result);main.setSample(c,n,result);outPeak=juce::jmax(outPeak,std::abs(result));}
         }
         internalPpq=ppqStart+main.getNumSamples()*ppqPerSample;int state=loopLength<=0&&!recording&&!pendingRecord?0:pendingRecord?1:recording?2:overdubbing?4:playing?3:5;uiState.store(state);uiInputLevel.store(juce::jmax(inPeak,uiInputLevel.load()*.84f));uiOutputLevel.store(juce::jmax(outPeak,uiOutputLevel.load()*.84f));uiUndoAvailable.store(undoAvailable);if(loopLength>0)uiRecordedSeconds.store((float)(loopLength/sourceRate));publishLoopMetadata();if(loopChangedThisBlock)revision.fetch_add(1);

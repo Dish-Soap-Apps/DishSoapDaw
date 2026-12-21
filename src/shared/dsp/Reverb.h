@@ -41,6 +41,7 @@ namespace dishsoap::dsp
             predelayBuf.assign ((size_t) std::max (1, (int) (sr * 0.21)), 0.0f);   // up to ~200 ms
             predelayPos = 0;
             lfoInc = 0.7 / sr;
+            lastLowCut = -1.0f;
             for (auto& f : lowcut) { f.makeHighpass (sr, 200.0f, 0.707f); f.reset(); }
             reset();
         }

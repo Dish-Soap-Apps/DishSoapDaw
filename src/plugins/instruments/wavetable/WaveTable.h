@@ -80,7 +80,8 @@ namespace dishsoap
             if (sr > 0.0)
             {
                 for (auto& o : oscs) o.setSampleRate (sr);
-                filter.setSampleRate (sr);
+                filterL.setSampleRate (sr);
+                filterR.setSampleRate (sr);
                 ampEnv.setSampleRate (sr); filterEnv.setSampleRate (sr);
             }
         }
@@ -94,7 +95,8 @@ namespace dishsoap
             if (currentHz <= 0.0f || params.glideSec <= 0.0f)
                 currentHz = targetHz;
             level = velocity;
-            filter.reset();
+            filterL.reset();
+            filterR.reset();
             for (int k = 0; k < maxUnison; ++k)
             {
                 oscs[(size_t) k].setTable (params.table);
@@ -134,7 +136,7 @@ namespace dishsoap
         const dsp::ExpressiveSynthesiser& expressionSource;
         dsp::VoiceExpressionState expression;
         std::array<dsp::WavetableOscillator, maxUnison> oscs;
-        dsp::StateVariableFilter filter;
+        dsp::StateVariableFilter filterL, filterR;
         juce::ADSR ampEnv, filterEnv;
         WaveTableLive& live;
         const size_t liveIndex;

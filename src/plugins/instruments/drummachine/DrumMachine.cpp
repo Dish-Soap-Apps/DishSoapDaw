@@ -229,6 +229,9 @@ namespace dishsoap
         for (auto& v : voices) { v.voice.setOutputRate (sampleRate); v.active = false; }
 
         const int blockSize = juce::jmax (16, maxBlock);
+        preparedBlockSize = blockSize;
+        uiTriggerRead.store (0, std::memory_order_relaxed);
+        uiTriggerWrite.store (0, std::memory_order_relaxed);
         panicSamples.assign ((size_t) blockSize, 0);
         for (auto& padBuffer : padBuffers)
             padBuffer.setSize (2, blockSize);
@@ -321,12 +324,43 @@ namespace dishsoap
     {
         juce::ScopedNoDenormals noDenormals;
         buffer.clear();
+        const int totalSamples = buffer.getNumSamples();
+        if (totalSamples <= 0 || preparedBlockSize <= 0) return;
+
+        for (int start = 0; start < totalSamples; start += preparedBlockSize)
+        {
+            const int chunkSamples = juce::jmin (preparedBlockSize, totalSamples - start);
+            juce::AudioBuffer<float> chunk (buffer.getArrayOfWritePointers(),
+                                            buffer.getNumChannels(), start, chunkSamples);
+            processChunk (chunk, midi, start, totalSamples);
+        }
+    }
+
+    void DrumMachineProcessor::processChunk (juce::AudioBuffer<float>& buffer,
+                                             const juce::MidiBuffer& midi,
+                                             int chunkStart, int totalSamples)
+    {
         const int numSamples = buffer.getNumSamples();
-        if (numSamples == 0) return;
+        const int chunkEnd = chunkStart + numSamples;
+        const bool isLastChunk = chunkEnd >= totalSamples;
         std::fill_n (panicSamples.begin(), numSamples, (std::uint8_t) 0);
         for (auto& padBuffer : padBuffers) padBuffer.clear (0, numSamples);
         reverbBus.clear (0, numSamples);
         delayBus.clear (0, numSamples);
+
+        // Drain editor audition triggers queued from the message thread.
+        if (chunkStart == 0)
+        {
+            unsigned int read = uiTriggerRead.load (std::memory_order_relaxed);
+            const unsigned int write = uiTriggerWrite.load (std::memory_order_acquire);
+            while (read != write)
+            {
+                const auto trig = uiTriggerQueue[(size_t) read];
+                startPad (trig.pad, trig.velocity, 0);
+                read = (read + 1u) % (unsigned int) uiTriggerQueue.size();
+            }
+            uiTriggerRead.store (read, std::memory_order_release);
+        }
 
         const bool solo = anySolo();
 
@@ -334,7 +368,9 @@ namespace dishsoap
         int pos = 0;
         for (const auto meta : midi)
         {
-            const int evPos = juce::jlimit (pos, numSamples - 1, meta.samplePosition);
+            if (chunkStart > 0 && meta.samplePosition < chunkStart) continue;
+            if (! isLastChunk && meta.samplePosition >= chunkEnd) break;
+            const int evPos = juce::jlimit (pos, numSamples - 1, meta.samplePosition - chunkStart);
             renderVoices (buffer, pos, evPos - pos);
             pos = evPos;
 
@@ -519,7 +555,14 @@ namespace dishsoap
 
     void DrumMachineProcessor::triggerPad (int padIndex, float velocity)
     {
-        startPad (padIndex, velocity, 0);
+        if (! juce::isPositiveAndBelow (padIndex, kNumPads))
+            return;
+        const unsigned int write = uiTriggerWrite.load (std::memory_order_relaxed);
+        const unsigned int next = (write + 1u) % (unsigned int) uiTriggerQueue.size();
+        if (next == uiTriggerRead.load (std::memory_order_acquire))
+            return;
+        uiTriggerQueue[(size_t) write] = { padIndex, juce::jlimit (0.0f, 1.0f, velocity) };
+        uiTriggerWrite.store (next, std::memory_order_release);
     }
 
     // ── State (pads + samples embedded) ──────────────────────────────────────────

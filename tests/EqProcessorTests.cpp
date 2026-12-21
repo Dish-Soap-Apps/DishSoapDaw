@@ -224,3 +224,26 @@ TEST_CASE ("Dynamic EQ extreme filters remain finite at production rates")
         INFO (rate); CHECK (stats.finite); CHECK (stats.energy > .001); CHECK (stats.peak < 10.0f);
     }
 }
+
+TEST_CASE ("EQ flat identity path does not leave stale smoothed gain to spike later")
+{
+    juce::ScopedJuceInitialiser_GUI initialiseJuce;
+    EqProcessor processor;
+    const juce::String midId = eq::kBands[2].id;
+    setValue (processor, midId + "_gain", 12.0f);
+    processor.prepareToPlay (48000.0, 256);
+
+    // Settle the +12 dB boost.
+    const auto boosted = render (processor, 4096, 256, 1000.0f, 0.25f);
+    CHECK (boosted.peak > 0.7f);
+
+    // Return the band to 0 dB and let smoothers settle into exactIdentity.
+    setValue (processor, midId + "_gain", 0.0f);
+    (void) render (processor, 8192, 256, 1000.0f, 0.25f);
+
+    // Nudge output slightly to exit exactIdentity; there must be no delayed +12 dB spike.
+    setValue (processor, "output", 0.1f);
+    const auto afterNudge = render (processor, 2048, 256, 1000.0f, 0.25f);
+    CHECK (afterNudge.finite);
+    CHECK (afterNudge.peak < 0.35f);
+}

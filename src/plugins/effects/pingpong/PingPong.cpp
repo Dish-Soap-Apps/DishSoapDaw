@@ -83,9 +83,10 @@ namespace dishsoap
         for (auto* f : { &lpL, &lpR, &hpL, &hpR }) f->reset();
         lastTone = lastCut = -1.0f;
         duckEnv.prepare (sampleRate); duckEnv.reset(); duckEnv.setTimes (5.0f, 150.0f);
-        mixSmooth.reset (sampleRate, 0.02);
-        fbSmooth.reset (sampleRate, 0.02);
+        mixSmooth.reset  (sampleRate, 0.02); mixSmooth.setCurrentAndTargetValue  (mixParam->load());
+        fbSmooth.reset   (sampleRate, 0.02); fbSmooth.setCurrentAndTargetValue   (fbParam->load());
         timeSmooth.reset (sampleRate, 0.05);
+        timeSmooth.setCurrentAndTargetValue (juce::jlimit (5.0f, 1500.0f, timeParam->load()) * 0.001f * (float) sr);
     }
 
     void PingPongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -156,9 +157,16 @@ namespace dishsoap
                 wetL *= dgain; wetR *= dgain;
             }
 
-            buffer.setSample (0, n, inL * (1.0f - mix) + wetL * mix);
             if (stereo)
+            {
+                buffer.setSample (0, n, inL * (1.0f - mix) + wetL * mix);
                 buffer.setSample (1, n, inR * (1.0f - mix) + wetR * mix);
+            }
+            else
+            {
+                // Sum both ping-pong taps on mono outputs so even echoes are never dropped.
+                buffer.setSample (0, n, inL * (1.0f - mix) + 0.5f * (wetL + wetR) * mix);
+            }
         }
     }
 }

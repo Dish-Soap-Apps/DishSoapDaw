@@ -82,8 +82,10 @@ namespace dishsoap
         }
         lastTone = -1.0f;
 
-        drive.reset (osSr, 0.01); mix.reset (osSr, 0.01);
-        level.reset (osSr, 0.01); bias.reset (osSr, 0.01);
+        drive.reset (osSr, 0.01); drive.setCurrentAndTargetValue (driveParam->load());
+        mix.reset   (osSr, 0.01); mix.setCurrentAndTargetValue   (mixParam->load());
+        level.reset (osSr, 0.01); level.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levelParam->load()));
+        bias.reset  (osSr, 0.01); bias.setCurrentAndTargetValue  (biasParam->load());
         prepareLatencyMatchedBypass (sampleRate, maxBlock);
     }
 

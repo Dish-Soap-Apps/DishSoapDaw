@@ -203,3 +203,35 @@ TEST_CASE ("Loading a sample onto a starter pad replaces the starter sound", "[s
     }
     folder.deleteRecursively();
 }
+
+TEST_CASE ("Beats handles blocks larger than maxBlock and queued UI pad triggers safely",
+           "[safety][regression]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    BeatsProcessor processor;
+    processor.pad (0).note = 36;
+    processor.pad (0).drive = 0.2f;
+    processor.pad (0).revSend = 0.2f;
+    processor.pad (0).delSend = 0.2f;
+
+    // Prepare for 64-sample blocks, then process a 512-sample block with a MIDI
+    // hit past the prepared maxBlock.
+    processor.prepareToPlay (48000.0, 64);
+    juce::AudioBuffer<float> bigBlock (
+        juce::jmax (2, processor.getTotalNumOutputChannels()), 512);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 36, 0.9f), 300);
+    processor.processBlock (bigBlock, midi);
+
+    CHECK (bigBlock.getMagnitude (0, 0, 299) == 0.0f);
+    CHECK (bigBlock.getMagnitude (0, 300, 212) > 0.01f);
+
+    // Editor pad audition queues safely for the audio thread.
+    processor.prepareToPlay (48000.0, 128);
+    processor.triggerPad (0, 0.85f);
+    juce::AudioBuffer<float> auditionBlock (
+        juce::jmax (2, processor.getTotalNumOutputChannels()), 128);
+    juce::MidiBuffer emptyMidi;
+    processor.processBlock (auditionBlock, emptyMidi);
+    CHECK (auditionBlock.getMagnitude (0, 0, 128) > 0.01f);
+}

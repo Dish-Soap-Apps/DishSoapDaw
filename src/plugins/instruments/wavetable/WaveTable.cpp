@@ -75,11 +75,13 @@ namespace dishsoap
                                                      + (lfoToCutoff ? lfo * 3.0f : 0.0f)
                                                      + mod.cutoffOctaves);
             cutoff = juce::jlimit (20.0f, (float) sr * 0.45f, cutoff);
-            filter.setParams (cutoff,
-                juce::jlimit (0.0f, 1.0f, params.resonance + mod.resonance));
+            const float reso = juce::jlimit (0.0f, 1.0f, params.resonance + mod.resonance);
+            filterL.setParams (cutoff, reso);
+            if (stereo)
+                filterR.setParams (cutoff, reso);
 
-            // Unison stack -> stereo pre-filter mix (filter runs on the mono
-            // sum; pan is re-applied post-filter via the L/R weights).
+            // Unison stack -> stereo pre-filter mix (both stereo channels are
+            // filtered independently so wide unison stacks never leak dry side).
             float sumL = 0.0f, sumR = 0.0f;
             for (int k = 0; k < uni; ++k)
             {
@@ -93,15 +95,22 @@ namespace dishsoap
                 sumR += s * panR[k];
             }
 
-            const float mono = 0.5f * (sumL + sumR);
-            const float filt = filter.process (mono, params.filterType);
-            // Preserve the stack's stereo image: filter the mid, keep the side.
-            const float sideL = sumL - mono, sideR = sumR - mono;
             const float g = aEnv * level * params.level
                           * juce::jlimit (0.0f, 2.0f, 1.0f + mod.level);
 
-            outL[n] += dsp::softLimit ((filt + sideL) * g);
-            outR[n] += stereo ? dsp::softLimit ((filt + sideR) * g) : 0.0f;
+            if (stereo)
+            {
+                const float filtL = filterL.process (sumL, params.filterType);
+                const float filtR = filterR.process (sumR, params.filterType);
+                outL[n] += dsp::softLimit (filtL * g);
+                outR[n] += dsp::softLimit (filtR * g);
+            }
+            else
+            {
+                const float mono = 0.5f * (sumL + sumR);
+                const float filt = filterL.process (mono, params.filterType);
+                outL[n] += dsp::softLimit (filt * g);
+            }
 
             if (! ampEnv.isActive())
             {

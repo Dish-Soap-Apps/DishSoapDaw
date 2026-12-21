@@ -169,3 +169,33 @@ TEST_CASE ("MIDI note rules cover scale direction and velocity curves")
     CHECK (dsp::shapeVelocity (0.25f, dsp::VelocityCurve::soft, 1.0f) > 0.25f);
     CHECK (dsp::shapeVelocity (0.25f, dsp::VelocityCurve::hard, 1.0f) < 0.25f);
 }
+
+TEST_CASE ("Note Filter reference-counts overlapping notes mapped to the same pitch")
+{
+    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    NoteFilterProcessor processor;
+    processor.prepareToPlay (48000.0, 64);
+    setParameter (processor, "root", 0.0f);   // C
+    setParameter (processor, "scale", 1.0f);  // Major
+    setParameter (processor, "policy", 1.0f); // Nearest (61 -> 60)
+
+    juce::AudioBuffer<float> audio (2, 64);
+    juce::MidiBuffer block1;
+    block1.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0);
+    block1.addEvent (juce::MidiMessage::noteOn (1, 61, 0.8f), 4);
+    processor.processBlock (audio, block1);
+
+    // Releasing C#4 must not kill C4 while C4 is still held.
+    juce::MidiBuffer block2;
+    block2.addEvent (juce::MidiMessage::noteOff (1, 61), 2);
+    processor.processBlock (audio, block2);
+    CHECK (block2.isEmpty());
+
+    // Releasing C4 now drops refcount to 0 and emits noteOff(60).
+    juce::MidiBuffer block3;
+    block3.addEvent (juce::MidiMessage::noteOff (1, 60), 6);
+    processor.processBlock (audio, block3);
+    REQUIRE (block3.getNumEvents() == 1);
+    CHECK ((*block3.begin()).getMessage().isNoteOff());
+    CHECK ((*block3.begin()).getMessage().getNoteNumber() == 60);
+}

@@ -95,9 +95,10 @@ namespace dishsoap
         hissLp[0] = hissLp[1] = 0.0f;
         tapeActivity[0] = tapeActivity[1] = 0.0f;
         hissK = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 6000.0f / (float) sr);
-        mixSmooth.reset (sampleRate, 0.02);
-        fbSmooth.reset (sampleRate, 0.02);
+        mixSmooth.reset  (sampleRate, 0.02); mixSmooth.setCurrentAndTargetValue  (mixParam->load());
+        fbSmooth.reset   (sampleRate, 0.02); fbSmooth.setCurrentAndTargetValue   (fbParam->load());
         timeSmooth.reset (sampleRate, 0.05);
+        timeSmooth.setCurrentAndTargetValue (juce::jlimit (5.0f, 1500.0f, timeParam->load()) * 0.001f * (float) sr);
     }
 
     void TapeDelayProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)

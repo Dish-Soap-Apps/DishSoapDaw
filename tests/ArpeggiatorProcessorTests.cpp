@@ -438,3 +438,55 @@ TEST_CASE ("Adding a note to a held arp chord keeps the pattern's place")
         CHECK (outstanding (out) == 0);
     }
 }
+
+TEST_CASE ("Arp passes through non-note MIDI and triggers short intra-block notes")
+{
+    ArpeggiatorProcessor arp;
+    arp.prepareToPlay (sampleRate, 512);
+
+    // 1) Non-note MIDI passes through even with no notes held.
+    {
+        juce::AudioBuffer<float> audio (2, 512);
+        audio.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, 90), 10);
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 20);
+        midi.addEvent (juce::MidiMessage::pitchWheel (1, 12000), 30);
+        arp.processBlock (audio, midi);
+        bool sawMod = false, sawSustain = false, sawBend = false;
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            if (m.isControllerOfType (1) && m.getControllerValue() == 90 && meta.samplePosition == 10) sawMod = true;
+            if (m.isControllerOfType (64) && m.getControllerValue() == 127 && meta.samplePosition == 20) sawSustain = true;
+            if (m.isPitchWheel() && m.getPitchWheelValue() == 12000 && meta.samplePosition == 30) sawBend = true;
+        }
+        CHECK (sawMod);
+        CHECK (sawSustain);
+        CHECK (sawBend);
+    }
+
+    // 2) Short intra-block note triggers step 1 and releases cleanly within the block.
+    {
+        juce::AudioBuffer<float> audio (2, 512);
+        audio.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent (on (60), 50);
+        midi.addEvent (off (60), 200);
+        midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, 77), 100);
+        arp.processBlock (audio, midi);
+        int onPos = -1, offPos = -1;
+        bool sawMod = false;
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            if (m.isNoteOn() && m.getNoteNumber() == 60) onPos = meta.samplePosition;
+            if (m.isNoteOff() && m.getNoteNumber() == 60) offPos = meta.samplePosition;
+            if (m.isControllerOfType (1) && m.getControllerValue() == 77) sawMod = true;
+        }
+        CHECK (onPos == 50);
+        CHECK (offPos > onPos);
+        CHECK (offPos <= 200);
+        CHECK (sawMod);
+    }
+}

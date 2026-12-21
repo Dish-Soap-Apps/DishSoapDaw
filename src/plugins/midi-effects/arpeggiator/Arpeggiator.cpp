@@ -159,6 +159,8 @@ namespace dishsoap
         euclidIndex = 0;
         songLocked = false;
         expectedPpq = nextBoundaryPpq = stepEndPpq = ratchetBeats = 0.0;
+        passthrough.ensureSize (2048);
+        passthrough.clear();
     }
 
     void ArpeggiatorProcessor::rebuildPattern (int octaves, int mode)
@@ -317,6 +319,11 @@ namespace dishsoap
                 removeOrder (nn);
             }
         };
+        passthrough.clear();
+        std::array<juce::uint8, 128> transientVel {};
+        std::array<int, 128> transientOrder {};
+        int transientOrderLen = 0;
+        int transientReleaseAt = -1;
         // Events on one sample are one moment, and PlaybackEngine sends a
         // clip's back-to-back notes with the new note-ons first. So at each
         // sample, keys that were down let go first: a chord that starts where
@@ -337,6 +344,14 @@ namespace dishsoap
                 const int nn = m.getNoteNumber();
                 if (keysDown[(size_t) nn] && ! releasedFirst[(size_t) nn])
                 {
+                    if (chordStart >= 0 && when > chordStart && heldCount == 1
+                        && heldVel[(size_t) nn] > 0 && transientOrderLen == 0)
+                    {
+                        transientVel = heldVel;
+                        transientOrder = orderList;
+                        transientOrderLen = orderLen;
+                        transientReleaseAt = juce::jlimit (0, juce::jmax (0, numSamples - 1), when);
+                    }
                     keyUp (nn);
                     releasedFirst[(size_t) nn] = true;
                 }
@@ -362,7 +377,11 @@ namespace dishsoap
                     if (heldVel[(size_t) nn] == 0) { addOrder (nn); ++heldCount; }
                     heldVel[(size_t) nn] = (juce::uint8) juce::jmax (1, (int) m.getVelocity());
                     if (newChord)
+                    {
                         chordStart = juce::jlimit (0, juce::jmax (0, numSamples - 1), when);
+                        transientOrderLen = 0;
+                        transientReleaseAt = -1;
+                    }
                 }
                 else if (m.isNoteOff())
                 {
@@ -370,13 +389,29 @@ namespace dishsoap
                     if (releasedFirst[(size_t) nn])
                         releasedFirst[(size_t) nn] = false;   // already let go above
                     else
+                    {
+                        if (chordStart >= 0 && when > chordStart && heldCount == 1
+                            && heldVel[(size_t) nn] > 0 && transientOrderLen == 0)
+                        {
+                            transientVel = heldVel;
+                            transientOrder = orderList;
+                            transientOrderLen = orderLen;
+                            transientReleaseAt = juce::jlimit (0, juce::jmax (0, numSamples - 1), when);
+                        }
                         keyUp (nn);
+                    }
                 }
                 else if (m.isAllNotesOff() || m.isAllSoundOff())
                 {
                     heldVel.fill (0); orderLen = 0;
                     keysDown.fill (false); keysDownCount = 0;
                     heldCount = 0;
+                    transientOrderLen = 0;
+                    transientReleaseAt = -1;
+                }
+                else
+                {
+                    passthrough.addEvent (m, juce::jlimit (0, juce::jmax (0, numSamples - 1), when));
                 }
             }
             group = groupEnd;
@@ -393,6 +428,53 @@ namespace dishsoap
                     midi.addEvent (juce::MidiMessage::noteOff (1, voice.note), 0);
                 voice = {};
             }
+            // A short note that started and ended within this single block
+            // (with strictly positive duration) should still trigger step 1
+            // and release cleanly rather than being silently swallowed.
+            if (chordStart >= 0 && transientReleaseAt > chordStart && transientOrderLen > 0)
+            {
+                heldVel = transientVel;
+                orderList = transientOrder;
+                orderLen = transientOrderLen;
+                rebuildPattern (octaves, mode);
+                if (patternLen > 0)
+                {
+                    const bool fires = euclidHit (0, eSteps, ePulses);
+                    const bool editFires = ! stepEdit || stepOnParam[0]->load() > 0.5f;
+                    if (fires && editFires)
+                    {
+                        const int startIdx = randomMode ? (int) (nextRandom() % (juce::uint32) patternLen) : 0;
+                        const float sv = stepEdit ? stepVelocityParam[0]->load() : 1.0f;
+                        const float sg = stepEdit ? stepGateParam[0]->load() : 1.0f;
+                        const int pitch = stepEdit ? (int) stepPitchParam[0]->load() : 0;
+                        const double stepDur = samplesPerStep * (1.0 + swing) / (double) ratchet;
+                        const int count = juce::jmin (requestedVoices, patternLen);
+                        for (int v = 0; v < count; ++v)
+                        {
+                            const int source = dsp::arp::wrapIndex (startIdx + v, patternLen);
+                            const int outNote = dsp::arp::transposedNote (pattern[(size_t) source], pitch);
+                            const auto outVel = (juce::uint8) dsp::arp::scaledVelocity (
+                                patternVel[(size_t) source], velScale, sv);
+                            const double strumDelay = dsp::arp::strumDelaySamples (
+                                v, count, strumMs, hostRate, stepDur);
+                            const int onSample = chordStart + juce::roundToInt (strumDelay);
+                            if (onSample < transientReleaseAt)
+                            {
+                                const int gateSamples = juce::jmax (1, juce::roundToInt (stepDur * (double) gate * (double) sg));
+                                const int offSample = juce::jmin (transientReleaseAt, onSample + gateSamples);
+                                midi.addEvent (juce::MidiMessage::noteOn (1, outNote, outVel), onSample);
+                                midi.addEvent (juce::MidiMessage::noteOff (1, outNote), offSample);
+                            }
+                        }
+                    }
+                }
+                heldVel.fill (0);
+                orderLen = 0;
+                patternLen = 0;
+                uiPatternLen.store (0, std::memory_order_relaxed);
+            }
+            if (! passthrough.isEmpty())
+                midi.addEvents (passthrough, 0, numSamples, 0);
             stepCountdown = 0.0;   // re-trigger immediately when a chord returns
             ratchetLeft   = 0;
             euclidIndex   = 0;     // a new chord starts the rhythm from its downbeat
@@ -597,6 +679,8 @@ namespace dishsoap
             }
 
         }
+        if (! passthrough.isEmpty())
+            midi.addEvents (passthrough, 0, numSamples, 0);
     }
 }
 

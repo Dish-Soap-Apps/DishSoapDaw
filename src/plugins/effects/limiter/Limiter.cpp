@@ -45,6 +45,7 @@ namespace dishsoap
     {
         limiter.prepare (sampleRate);
         inGain.reset (sampleRate, 0.01);
+        inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (gainParam->load()));
 
         // Report the lookahead so the host's PDC keeps this track in time with
         // the rest of the mix.

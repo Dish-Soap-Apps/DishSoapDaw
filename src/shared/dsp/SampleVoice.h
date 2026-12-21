@@ -164,7 +164,7 @@ namespace dishsoap::dsp
 
         void stop (bool allowTailOff) noexcept
         {
-            if (allowTailOff && settings.loopUntilRelease)
+            if (allowTailOff && settings.loopUntilRelease && ! settings.granular)
             {
                 settings.loop = false;
                 return;

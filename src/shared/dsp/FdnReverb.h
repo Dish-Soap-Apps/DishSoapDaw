@@ -50,8 +50,11 @@ namespace dishsoap::dsp
 
             pre.prepare ((int) (0.27 * sr) + 8);   // 200 ms predelay + ER taps
             pre.reset();
+            for (int k = 0; k < 6; ++k)
+                scaledErTap[k] = erTap[k] * (float) scale;
 
             hpL.reset(); hpR.reset();
+            if (lowcutOn) { hpL.set (sr, pLowCut); hpR.set (sr, pLowCut); }
             modPhase = { 0.0, 0.33, 0.66 };
             dirty = true;
         }
@@ -90,7 +93,7 @@ namespace dishsoap::dsp
             float erL = 0.0f, erR = 0.0f;
             for (int k = 0; k < 6; ++k)
             {
-                const float tap = pre.read (preSamples + erTap[k]) * erGain[k];
+                const float tap = pre.read (preSamples + scaledErTap[k]) * erGain[k];
                 if ((k & 1) == 0) erL += tap; else erR += tap;
             }
 
@@ -102,14 +105,15 @@ namespace dishsoap::dsp
             // The network: read (three lines gently modulated), damp, decay,
             // then Householder-mix back in. H = I - (2/N)*J applies in O(N).
             float y[N], d[N], sum = 0.0f;
+            const float scaledMod = modDepth * (float) (sr / 44100.0);
             for (int i = 0; i < N; ++i)
             {
                 float delay = curLen[i];
-                if (modDepth > 0.0001f)
+                if (scaledMod > 0.0001f)
                 {
-                    if (i == 0)      delay += modDepth * (float) std::sin (modPhase[0] * kTwoPi);
-                    else if (i == 3) delay += modDepth * (float) std::sin (modPhase[1] * kTwoPi);
-                    else if (i == 6) delay += modDepth * (float) std::sin (modPhase[2] * kTwoPi);
+                    if (i == 0)      delay += scaledMod * (float) std::sin (modPhase[0] * kTwoPi);
+                    else if (i == 3) delay += scaledMod * (float) std::sin (modPhase[1] * kTwoPi);
+                    else if (i == 6) delay += scaledMod * (float) std::sin (modPhase[2] * kTwoPi);
                 }
                 y[i] = lines[i].readCubic (delay);
             }
@@ -207,8 +211,9 @@ namespace dishsoap::dsp
         float dampK = 0.5f;
         std::array<double, 3> modPhase { 0.0, 0.33, 0.66 };
 
-        // Early-reflection taps (samples at 44.1k-ish; close enough scaled).
+        // Early-reflection taps (samples at 44.1k, scaled in prepare()).
         const float erTap[6]  { 309.0f, 573.0f, 838.0f, 1279.0f, 1632.0f, 2073.0f };
+        float scaledErTap[6]  { 309.0f, 573.0f, 838.0f, 1279.0f, 1632.0f, 2073.0f };
         const float erGain[6] { 0.28f, -0.24f, 0.20f, -0.16f, 0.12f, -0.09f };
 
         float pDecay = 0.6f, pDamp = 0.3f, pSize = 0.7f, pLowCut = 20.0f;

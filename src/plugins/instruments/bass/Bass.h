@@ -54,6 +54,7 @@ namespace dishsoap
         bool sustainDown = false, gateOpen = false;
         float targetHz = 55, currentHz = 55, pitchBend = 0, pressure = 0, modWheel = 0;
         float punchPhase = 0, punchAge = 1, pickState = 0, bodyState = 0, growlState = 0;
+        double chorusPhase = 0.0;
         float stereoState = 0, dcInput = 0, dcOutput = 0, lastEnergy = 0;
         std::vector<float> stereoDelay;
         int stereoWrite = 0, scopeDivider = 0;

@@ -231,3 +231,23 @@ TEST_CASE ("Bass hard panic is sample accurate and a later note can restart", "[
     BassProcessor processor;
     checkHardMidiPanic (processor);
 }
+
+TEST_CASE ("Bass losing priority note does not retrigger or overwrite active note velocity")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    auto run = [] (bool addLosingNote)
+    {
+        BassProcessor processor;
+        setValue (processor, "priority", 1.0f); // Low
+        setValue (processor, "legato", 0.0f);
+        setValue (processor, "glide", 0.0f);
+        processor.prepareToPlay (sampleRate, 128);
+        std::vector<Event> events { { 0, juce::MidiMessage::noteOn (1, 36, 0.9f) } };
+        if (addLosingNote)
+            events.push_back ({ 4096, juce::MidiMessage::noteOn (1, 48, 0.1f) });
+        return render (processor, 12000, 128, events).left;
+    };
+    const auto baseline = run (false);
+    const auto withLosing = run (true);
+    CHECK (difference (baseline, withLosing) == Approx (0.0).margin (1.0e-12));
+}

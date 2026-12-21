@@ -163,6 +163,8 @@ namespace dishsoap
         for (auto& voice : voices)
             if (voice.note == note)
             {
+                if (voice.target <= 0.0f)
+                    ++heldNotes;
                 voice.target = velocity; voice.velocity = velocity; voice.age = voiceAge++;
                 return;
             }

@@ -294,3 +294,35 @@ TEST_CASE ("Drum Machine Hold is saved per pad and older state loads without it"
     restored.setCurrentProgram (1);
     CHECK (restored.pad (5).hold);
 }
+
+TEST_CASE ("Drum Machine handles blocks larger than maxBlock and queued UI pad triggers safely",
+           "[safety][regression]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    DrumMachineProcessor processor;
+    processor.pad (0).layers = { { constantSample (0.5f), 48000.0, "Pulse", 1, 127 } };
+    processor.pad (0).note = 36;
+    processor.pad (0).drive = 0.25f;
+    processor.pad (0).revSend = 0.2f;
+    processor.pad (0).delSend = 0.2f;
+
+    // Prepare for small 64-sample blocks, then process a 512-sample block with
+    // a MIDI trigger past the prepared block size.
+    processor.prepareToPlay (48000.0, 64);
+    juce::AudioBuffer<float> bigBlock (2, 512);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 36, 0.9f), 300);
+    processor.processBlock (bigBlock, midi);
+
+    CHECK (bigBlock.getMagnitude (0, 0, 299) == 0.0f);
+    CHECK (bigBlock.getMagnitude (0, 300, 212) > 0.05f);
+
+    // Editor audition triggers queue safely for the audio thread without touching
+    // voice state from the message thread.
+    processor.prepareToPlay (48000.0, 128);
+    processor.triggerPad (0, 0.85f);
+    juce::AudioBuffer<float> auditionBlock (2, 128);
+    juce::MidiBuffer emptyMidi;
+    processor.processBlock (auditionBlock, emptyMidi);
+    CHECK (auditionBlock.getMagnitude (0, 0, 128) > 0.05f);
+}

@@ -99,7 +99,7 @@ namespace dishsoap
             const float value = engine == 0 ? fm.next() : organ.next ((float) chorusPhase);
             chorusPhase += dsp::keys::twoPi * 5.6 / rate;
             if (chorusPhase >= dsp::keys::twoPi) chorusPhase -= dsp::keys::twoPi;
-            output.addSample (0, sample, value * (engine == 0 ? gainL : 1.0f));
+            output.addSample (0, sample, value * (stereo && engine == 0 ? gainL : 1.0f));
             if (stereo) output.addSample (1, sample, value * (engine == 0 ? gainR : 1.0f));
             if ((engine == 0 && ! fm.isActive()) || (engine == 1 && ! organ.isActive()))
             {

@@ -156,95 +156,105 @@ namespace dishsoap
         for (int b = 0; b < kNumBands; ++b)
             follower[(size_t) b].setTimes (attP[(size_t) b]->load(), relP[(size_t) b]->load());
 
-        bandBuf.setSize (kNumBands * 2, numSamples, false, false, true);
-
-        // 1) Split. LR4 = two Butterworth sections in series; the low band then
-        //    goes through an allpass at the UPPER crossover so all three sum
-        //    flat when they are added back together.
-        for (int ch = 0; ch < numChannels; ++ch)
-        {
-            const float* in = buffer.getReadPointer (ch);
-            float* lo = bandBuf.getWritePointer (0 * 2 + ch);
-            float* md = bandBuf.getWritePointer (1 * 2 + ch);
-            float* hi = bandBuf.getWritePointer (2 * 2 + ch);
-
-            for (int i = 0; i < numSamples; ++i)
-            {
-                const float x = in[i];
-
-                float low = lp1[ch][1].process (lp1[ch][0].process (x));
-                low = lowAp[ch].process (low);
-
-                const float aboveX1 = hp1[ch][1].process (hp1[ch][0].process (x));
-                const float mid = lp2[ch][1].process (lp2[ch][0].process (aboveX1));
-                const float high = hp2[ch][1].process (hp2[ch][0].process (aboveX1));
-
-                lo[i] = low; md[i] = mid; hi[i] = high;
-            }
-        }
-
-        // 2) Compress each band. Detection is stereo-linked per band, so a
-        //    hard-panned hit does not tilt the image.
+        const int maxChunk = juce::jmax (1, bandBuf.getNumSamples());
         bool anySolo = false;
         for (int b = 0; b < kNumBands; ++b)
             anySolo = anySolo || soloP[(size_t) b]->load() > 0.5f;
 
-        for (int b = 0; b < kNumBands; ++b)
+        std::array<float, kNumBands> worstGr { 0.0f, 0.0f, 0.0f };
+        std::array<float, kNumBands> maxIn   { 0.0f, 0.0f, 0.0f };
+        std::array<float, kNumBands> maxOut  { 0.0f, 0.0f, 0.0f };
+
+        for (int offset = 0; offset < numSamples; offset += maxChunk)
         {
-            const float thresh = threshP[(size_t) b]->load();
-            const float ratio  = ratioP[(size_t) b]->load();
-            const float makeup = juce::Decibels::decibelsToGain (gainP[(size_t) b]->load());
-            float worst = 0.0f;
-            float levelIn = 0.0f, levelOut = 0.0f;   // for the editor's meters only
+            const int chunkLen = juce::jmin (maxChunk, numSamples - offset);
 
-            float* l = bandBuf.getWritePointer (b * 2 + 0);
-            float* r = numChannels > 1 ? bandBuf.getWritePointer (b * 2 + 1) : nullptr;
-
-            for (int i = 0; i < numSamples; ++i)
+            // 1) Split. LR4 = two Butterworth sections in series; the low band then
+            //    goes through an allpass at the UPPER crossover so all three sum
+            //    flat when they are added back together.
+            for (int ch = 0; ch < numChannels; ++ch)
             {
-                const float peak = r != nullptr ? juce::jmax (std::abs (l[i]), std::abs (r[i]))
-                                                : std::abs (l[i]);
-                const float level = follower[(size_t) b].process (peak);
-                const float levelDb = juce::Decibels::gainToDecibels (level, -100.0f);
-                const float grDb = dsp::compressorGainDb (levelDb, thresh, ratio, 6.0f);
-                const float g = juce::Decibels::decibelsToGain (grDb) * makeup;
+                const float* in = buffer.getReadPointer (ch) + offset;
+                float* lo = bandBuf.getWritePointer (0 * 2 + ch);
+                float* md = bandBuf.getWritePointer (1 * 2 + ch);
+                float* hi = bandBuf.getWritePointer (2 * 2 + ch);
 
-                l[i] *= g;
-                if (r != nullptr) r[i] *= g;
-                worst = juce::jmin (worst, grDb);
-                levelIn = juce::jmax (levelIn, level);
-                levelOut = juce::jmax (levelOut, level * g);
+                for (int i = 0; i < chunkLen; ++i)
+                {
+                    const float x = in[i];
+
+                    float low = lp1[ch][1].process (lp1[ch][0].process (x));
+                    low = lowAp[ch].process (low);
+
+                    const float aboveX1 = hp1[ch][1].process (hp1[ch][0].process (x));
+                    const float mid = lp2[ch][1].process (lp2[ch][0].process (aboveX1));
+                    const float high = hp2[ch][1].process (hp2[ch][0].process (aboveX1));
+
+                    lo[i] = low; md[i] = mid; hi[i] = high;
+                }
             }
-            uiGrDb[(size_t) b].store (worst, std::memory_order_relaxed);
-            uiInDb[(size_t) b].store (juce::Decibels::gainToDecibels (levelIn, -100.0f), std::memory_order_relaxed);
-            uiOutDb[(size_t) b].store (juce::Decibels::gainToDecibels (levelOut, -100.0f), std::memory_order_relaxed);
+
+            // 2) Compress each band. Detection is stereo-linked per band, so a
+            //    hard-panned hit does not tilt the image.
+            for (int b = 0; b < kNumBands; ++b)
+            {
+                const float thresh = threshP[(size_t) b]->load();
+                const float ratio  = ratioP[(size_t) b]->load();
+                const float makeup = juce::Decibels::decibelsToGain (gainP[(size_t) b]->load());
+
+                float* l = bandBuf.getWritePointer (b * 2 + 0);
+                float* r = numChannels > 1 ? bandBuf.getWritePointer (b * 2 + 1) : nullptr;
+
+                for (int i = 0; i < chunkLen; ++i)
+                {
+                    const float peak = r != nullptr ? juce::jmax (std::abs (l[i]), std::abs (r[i]))
+                                                    : std::abs (l[i]);
+                    const float level = follower[(size_t) b].process (peak);
+                    const float levelDb = juce::Decibels::gainToDecibels (level, -100.0f);
+                    const float grDb = dsp::compressorGainDb (levelDb, thresh, ratio, 6.0f);
+                    const float g = juce::Decibels::decibelsToGain (grDb) * makeup;
+
+                    l[i] *= g;
+                    if (r != nullptr) r[i] *= g;
+                    worstGr[(size_t) b] = juce::jmin (worstGr[(size_t) b], grDb);
+                    maxIn[(size_t) b]   = juce::jmax (maxIn[(size_t) b], level);
+                    maxOut[(size_t) b]  = juce::jmax (maxOut[(size_t) b], level * g);
+                }
+            }
+
+            // 3) Recombine. Solo listens to one band in isolation - which is the
+            //    point of having it - so it bypasses the sum rather than muting the
+            //    others' gain.
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                float* out = buffer.getWritePointer (ch) + offset;
+                const float* lo = bandBuf.getReadPointer (0 * 2 + ch);
+                const float* md = bandBuf.getReadPointer (1 * 2 + ch);
+                const float* hi = bandBuf.getReadPointer (2 * 2 + ch);
+
+                for (int i = 0; i < chunkLen; ++i)
+                {
+                    if (! anySolo)
+                    {
+                        out[i] = lo[i] + md[i] + hi[i];
+                    }
+                    else
+                    {
+                        float s = 0.0f;
+                        if (soloP[0]->load() > 0.5f) s += lo[i];
+                        if (soloP[1]->load() > 0.5f) s += md[i];
+                        if (soloP[2]->load() > 0.5f) s += hi[i];
+                        out[i] = s;
+                    }
+                }
+            }
         }
 
-        // 3) Recombine. Solo listens to one band in isolation - which is the
-        //    point of having it - so it bypasses the sum rather than muting the
-        //    others' gain.
-        for (int ch = 0; ch < numChannels; ++ch)
+        for (int b = 0; b < kNumBands; ++b)
         {
-            float* out = buffer.getWritePointer (ch);
-            const float* lo = bandBuf.getReadPointer (0 * 2 + ch);
-            const float* md = bandBuf.getReadPointer (1 * 2 + ch);
-            const float* hi = bandBuf.getReadPointer (2 * 2 + ch);
-
-            for (int i = 0; i < numSamples; ++i)
-            {
-                if (! anySolo)
-                {
-                    out[i] = lo[i] + md[i] + hi[i];
-                }
-                else
-                {
-                    float s = 0.0f;
-                    if (soloP[0]->load() > 0.5f) s += lo[i];
-                    if (soloP[1]->load() > 0.5f) s += md[i];
-                    if (soloP[2]->load() > 0.5f) s += hi[i];
-                    out[i] = s;
-                }
-            }
+            uiGrDb[(size_t) b].store (worstGr[(size_t) b], std::memory_order_relaxed);
+            uiInDb[(size_t) b].store (juce::Decibels::gainToDecibels (maxIn[(size_t) b], -100.0f), std::memory_order_relaxed);
+            uiOutDb[(size_t) b].store (juce::Decibels::gainToDecibels (maxOut[(size_t) b], -100.0f), std::memory_order_relaxed);
         }
     }
 }
