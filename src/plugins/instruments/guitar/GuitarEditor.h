@@ -46,7 +46,11 @@ namespace dishsoap
                 { "stiffness", "String stiffness" }, { "slidetime", "Slide time" },
                 { "doublefeel", "Double variation" },
                 { "bendrange", "Bend range" },
-                { "level", "Output" } }, pui::accent);
+                { "level", "Output" },
+                { "bloom", "Pluck bloom" },
+                { "fretnoise", "Fret & slide" },
+                { "shimmer", "Shimmer" },
+                { "vibrato", "Vibrato" } }, pui::accent);
 
             addAndMakeVisible (fretboard);
             advancedButton.setButtonText ("Advanced  +");
@@ -156,7 +160,7 @@ namespace dishsoap
             {
                 area.removeFromTop (10);
                 advancedBounds = area.removeFromTop (advancedHeight);
-                layoutKnobs (advancedControls, knobArea (advancedBounds).reduced (4, 0));
+                layoutKnobGrid (advancedControls, knobArea (advancedBounds).reduced (4, 0), 6);
             }
             else
                 advancedBounds = {};
@@ -201,6 +205,14 @@ namespace dishsoap
                     slider.setTooltip ("Shape the body's resonant modes. Live changes transition over 10 ms without resetting a ringing body. Applies when Body is above zero.");
                 else if (juce::String (id) == "coupling")
                     slider.setTooltip ("Sympathetic energy shared between strings. Live changes ramp over 10 ms; turning this down stops new coupling, not existing string tails.");
+                else if (juce::String (id) == "bloom")
+                    slider.setTooltip ("Velocity- and gauge-scaled string-tension pitch sharpness on hard attacks, settling back to true pitch within ~40 ms.");
+                else if (juce::String (id) == "fretnoise")
+                    slider.setTooltip ("Subtle fret rattle on hard low-string strikes plus bandpassed wound-string finger squeak on legato slides.");
+                else if (juce::String (id) == "shimmer")
+                    slider.setTooltip ("Coupled two-plane string beating for organic sustain and movement on held chords.");
+                else if (juce::String (id) == "vibrato")
+                    slider.setTooltip ("Expressive 5.55 Hz finger vibrato depth; MIDI Mod Wheel (CC1) adds vibrato on top.");
                 slider.setLookAndFeel (&look);
                 slider.setColour (juce::Slider::textBoxTextColourId, pui::dim);
                 slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
@@ -270,7 +282,7 @@ namespace dishsoap
                 box.setComponentID (juce::String ("guitar-") + id);
                 box.setTitle (parameterState.getParameter (id)->getName (100));
                 if (juce::String (id) == "pickupvoice")
-                    box.setTooltip ("Classic retains the original response. Humbucker is rounder; Single Coil has a higher resonant colour. Linear tone profiles, not distortion or replicas of specific pickups.");
+                    box.setTooltip ("Classic retains the original linear response. Humbucker adds a warm 2.75 kHz RLC resonant hump; Single Coil adds a glassy 4.45 kHz resonant chime peak.");
                 else if (juce::String (id) == "articulation")
                     box.setTooltip ("Base articulation in Direct and Strum modes. Chug always uses Palm Mute; the live fretboard reports the effective articulation, including keyswitches.");
                 if (juce::String (id) == "tuning")
@@ -770,7 +782,7 @@ namespace dishsoap
         static constexpr int knobRowHeight = KnobControl::labelHeight - 1 + pui::knobgrid::dial + 4
                                            + KnobControl::valueHeight;
         static constexpr int primaryHeight = cardTitleHeight + 2 * knobRowHeight + 4 + 6;
-        static constexpr int advancedHeight = cardTitleHeight + 66 + 30 + 6;
+        static constexpr int advancedHeight = cardTitleHeight + 2 * knobRowHeight + 4 + 6;
         static constexpr int compactHeight = headerHeight + 8 + 88 + 10 + 246 + 10 + primaryHeight + 8;
         static constexpr int expandedHeight = compactHeight + 10 + advancedHeight;
 

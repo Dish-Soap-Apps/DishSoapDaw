@@ -221,18 +221,26 @@ TEST_CASE_METHOD (CharacterFixture, "Guitar live pickup position changes an alre
 TEST_CASE_METHOD (CharacterFixture, "Guitar appended character controls preserve original programs and old states", "[guitar-character]")
 {
     GuitarProcessor processor;
-    CHECK (processor.getNumPrograms() == 38);
+    CHECK (processor.getNumPrograms() == 44);
     CHECK (processor.apvts.getParameter ("pickupvoice")->getParameterIndex() == 27);
     CHECK (processor.apvts.getParameter ("doublefeel")->getParameterIndex() == 28);
+    CHECK (processor.apvts.getParameter ("bloom")->getParameterIndex() == 30);
+    CHECK (processor.apvts.getParameter ("fretnoise")->getParameterIndex() == 31);
+    CHECK (processor.apvts.getParameter ("shimmer")->getParameterIndex() == 32);
+    CHECK (processor.apvts.getParameter ("vibrato")->getParameterIndex() == 33);
     for (int program = 0; program < 20; ++program)
     {
         processor.setCurrentProgram (program);
         CHECK (processor.apvts.getRawParameterValue ("pickupvoice")->load() <= 0.0f);
         CHECK (processor.apvts.getRawParameterValue ("doublefeel")->load() <= 0.0f);
+        CHECK (processor.apvts.getRawParameterValue ("bloom")->load() <= 0.0f);
+        CHECK (processor.apvts.getRawParameterValue ("fretnoise")->load() <= 0.0f);
+        CHECK (processor.apvts.getRawParameterValue ("shimmer")->load() <= 0.0f);
+        CHECK (processor.apvts.getRawParameterValue ("vibrato")->load() <= 0.0f);
     }
     processor.setCurrentProgram (0);
     auto legacy = processor.apvts.copyState().createXml();
-    for (const char* id : { "pickupvoice", "doublefeel" })
+    for (const char* id : { "pickupvoice", "doublefeel", "bloom", "fretnoise", "shimmer", "vibrato" })
         for (auto* child : legacy->getChildIterator())
             if (child->getStringAttribute ("id") == id) { legacy->removeChildElement (child, true); break; }
     processor.setCurrentProgram (21);
@@ -242,6 +250,10 @@ TEST_CASE_METHOD (CharacterFixture, "Guitar appended character controls preserve
     processor.setStateInformation (oldState.getData(), (int) oldState.getSize());
     CHECK (processor.apvts.getRawParameterValue ("pickupvoice")->load() <= 0.0f);
     CHECK (processor.apvts.getRawParameterValue ("doublefeel")->load() <= 0.0f);
+    CHECK (processor.apvts.getRawParameterValue ("bloom")->load() <= 0.0f);
+    CHECK (processor.apvts.getRawParameterValue ("fretnoise")->load() <= 0.0f);
+    CHECK (processor.apvts.getRawParameterValue ("shimmer")->load() <= 0.0f);
+    CHECK (processor.apvts.getRawParameterValue ("vibrato")->load() <= 0.0f);
     processor.setStateInformation (newState.getData(), (int) newState.getSize());
     CHECK ((int) processor.apvts.getRawParameterValue ("pickupvoice")->load() == 1);
     CHECK (std::abs (processor.apvts.getRawParameterValue ("doublefeel")->load() - 0.32f) < 0.0001f);
@@ -250,7 +262,7 @@ TEST_CASE_METHOD (CharacterFixture, "Guitar appended character controls preserve
 TEST_CASE_METHOD (CharacterFixture, "Guitar new presets have headroom and mono energy on their own tuning", "[guitar-character]")
 {
     for (double rate : { 44100.0, 48000.0, 96000.0 })
-        for (int program = 20; program < 36; ++program)
+        for (int program = 20; program < 44; ++program)
         {
             GuitarProcessor processor;
             processor.setCurrentProgram (program);
@@ -336,4 +348,139 @@ TEST_CASE_METHOD (CharacterFixture, "Guitar character editor snapshots", "[.guit
         juce::PNGImageFormat png;
         CHECK (png.writeImageToStream (editor->createComponentSnapshot (editor->getLocalBounds()), *output));
     }
+}
+
+TEST_CASE_METHOD (CharacterFixture, "Guitar pluck bloom, fret noise, shimmer, and vibrato are musical and callback-invariant", "[guitar-character]")
+{
+    constexpr double rate = 48000.0;
+
+    // 1. Pluck bloom: sharpens initial ~20 ms attack pitch, then settles to target pitch by ~80 ms.
+    auto estimateCents = [rate] (const std::vector<float>& sig, double expected, double startSec, double winSec)
+    {
+        const int low = std::max (2, (int) (rate / expected * 0.85));
+        const int high = (int) (rate / expected * 1.15);
+        const int start = (int) (rate * startSec);
+        const int end = start + (int) (rate * winSec);
+        std::vector<double> scores ((size_t) high + 2u);
+        int best = low;
+        for (int lag = low; lag <= high; ++lag)
+        {
+            double dot = 0.0, aa = 0.0, bb = 0.0;
+            for (int i = start; i < end; ++i)
+            {
+                const double a = sig[(size_t) i], b = sig[(size_t) (i + lag)];
+                dot += a * b; aa += a * a; bb += b * b;
+            }
+            scores[(size_t) lag] = dot / std::sqrt (std::max (1.0e-30, aa * bb));
+            if (scores[(size_t) lag] > scores[(size_t) best]) best = lag;
+        }
+        const double a = scores[(size_t) (best - 1)], b = scores[(size_t) best], c = scores[(size_t) (best + 1)];
+        const double offset = 0.5 * (a - c) / (a - 2.0 * b + c);
+        return 1200.0 * std::log2 (rate / ((double) best + offset) / expected);
+    };
+    {
+        dsp::ModeledGuitarString flat, bloom;
+        flat.prepare (rate, 20.0f); bloom.prepare (rate, 20.0f);
+        dsp::GuitarExcitation ex;
+        ex.velocity = 1.0f; ex.stringGauge = 0.9f; ex.seed = 42u;
+        flat.trigger (110.0f, ex);
+        ex.pluckBloom = 0.8f;
+        bloom.trigger (110.0f, ex);
+        std::vector<float> flatAudio (9600), bloomAudio (9600);
+        for (size_t i = 0; i < flatAudio.size(); ++i)
+        {
+            flatAudio[i] = flat.render();
+            bloomAudio[i] = bloom.render();
+        }
+        const double flatAttack = estimateCents (flatAudio, 110.0, 0.005, 0.025);
+        const double bloomAttack = estimateCents (bloomAudio, 110.0, 0.005, 0.025);
+        const double bloomSettled = estimateCents (bloomAudio, 110.0, 0.095, 0.060);
+        INFO ("flatAttack=" << flatAttack << " bloomAttack=" << bloomAttack << " bloomSettled=" << bloomSettled);
+        CHECK (bloomAttack > flatAttack + 4.0);
+        CHECK (std::abs (bloomSettled) < 3.5);
+    }
+
+    // 2. Fret & Slide noise: adds bounded finite grit on hard low hits and legato slides with low DC.
+    {
+        dsp::ModeledGuitarString clean, gritty;
+        clean.prepare (rate, 20.0f); gritty.prepare (rate, 20.0f);
+        dsp::GuitarExcitation ex;
+        ex.velocity = 1.0f; ex.stringGauge = 0.95f; ex.seed = 99u;
+        clean.trigger (82.41f, ex);
+        ex.fretNoise = 0.8f;
+        gritty.trigger (82.41f, ex);
+        double diff = 0.0, dc = 0.0; float peak = 0.0f; bool finite = true;
+        for (int i = 0; i < 16000; ++i)
+        {
+            if (i == 4000)
+            {
+                clean.articulateLegato (110.0f, dsp::GuitarLegatoGesture::slide, 0.9f, 60.0f);
+                gritty.articulateLegato (110.0f, dsp::GuitarLegatoGesture::slide, 0.9f, 60.0f);
+            }
+            const float a = clean.render(), b = gritty.render();
+            finite &= std::isfinite (b);
+            peak = std::max (peak, std::abs (b));
+            dc += b;
+            diff = std::max (diff, std::abs ((double) (b - a)));
+        }
+        CHECK (finite);
+        CHECK (peak < 1.5f);
+        CHECK (std::abs (dc / 16000.0) < 0.003);
+        CHECK (diff > 0.003);
+    }
+
+    // 3. String shimmer: modulates held notes while shimmer=0 stays untouched.
+    {
+        dsp::ModeledGuitarString plain, shim;
+        plain.prepare (rate, 20.0f); shim.prepare (rate, 20.0f);
+        dsp::GuitarExcitation ex;
+        ex.velocity = 0.85f; ex.seed = 123u;
+        plain.trigger (196.0f, ex);
+        ex.shimmer = 0.8f;
+        shim.trigger (196.0f, ex);
+        double diff = 0.0;
+        for (int i = 0; i < 12000; ++i)
+            diff = std::max (diff, std::abs ((double) (shim.render() - plain.render())));
+        CHECK (diff > 0.01);
+    }
+
+    // 4. Vibrato (knob and CC1 Mod Wheel) modulates pitch smoothly and stays callback-size invariant.
+    auto renderVib = [rate] (int blockSize, float knob, int cc1)
+    {
+        GuitarProcessor p;
+        set (p, "vibrato", knob);
+        set (p, "body", 0.0f);
+        set (p, "coupling", 0.0f);
+        p.prepareToPlay (rate, blockSize);
+        std::vector<float> out (16000);
+        for (int pos = 0; pos < 16000; pos += blockSize)
+        {
+            const int count = std::min (blockSize, 16000 - pos);
+            juce::AudioBuffer<float> block (2, count);
+            juce::MidiBuffer midi;
+            if (pos == 0)
+            {
+                if (cc1 > 0) midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, cc1), 0);
+                midi.addEvent (juce::MidiMessage::noteOn (1, 52, (juce::uint8) 104), 0);
+            }
+            p.processBlock (block, midi);
+            for (int i = 0; i < count; ++i)
+                out[(size_t) (pos + i)] = block.getSample (0, i);
+        }
+        return out;
+    };
+    const auto dry = renderVib (128, 0.0f, 0);
+    const auto knobSmall = renderVib (64, 0.7f, 0);
+    const auto knobLarge = renderVib (511, 0.7f, 0);
+    const auto wheelVib = renderVib (128, 0.0f, 110);
+    double knobDiff = 0.0, blockDiff = 0.0, wheelDiff = 0.0;
+    for (size_t i = 0; i < dry.size(); ++i)
+    {
+        knobDiff = std::max (knobDiff, std::abs ((double) (knobSmall[i] - dry[i])));
+        blockDiff = std::max (blockDiff, std::abs ((double) (knobSmall[i] - knobLarge[i])));
+        wheelDiff = std::max (wheelDiff, std::abs ((double) (wheelVib[i] - dry[i])));
+    }
+    CHECK (knobDiff > 0.01);
+    CHECK (wheelDiff > 0.01);
+    CHECK (blockDiff < 1.0e-6);
 }

@@ -40,6 +40,9 @@ namespace dishsoap::dsp
         float pickHardness = 0.68f;
         float pickDirection = 1.0f;
         float stringGauge = 0.5f;
+        float pluckBloom = 0.0f;  // 0..1: velocity- & gauge-scaled string-tension pitch sharpness on attack
+        float fretNoise = 0.0f;   // 0..1: subtle fret buzz on heavy low hits + wound-string slide squeak
+        float shimmer = 0.0f;     // 0..1: coupled two-plane string beating & organic sustain
         std::uint32_t seed = 1;
     };
 
@@ -88,6 +91,12 @@ namespace dishsoap::dsp
             pickHardness = 0.68f;
             pickPolarity = 1.0f;
             stringGauge = 0.5f;
+            pluckBloom = fretNoise = shimmer = 0.0f;
+            tensionCents = 0.0f; tensionDecay = 0.999f;
+            buzzEnvelope = 0.0f; buzzDecay = 0.999f; buzzFilterState = 0.0f;
+            slideNoiseEnvelope = 0.0f; slideNoiseDecay = 0.999f;
+            slideBpLow = slideBpBand = 0.0f; slideBpF = 0.35f;
+            shimmerPhase = shimmerPhaseDelta = 0.0f;
             pickTransientDecay = bridgeTransientDecay = bridgePhaseDelta = 0.0f;
             baseBrightness = targetBrightness = brightness = 0.7f;
             decaySeconds = 3.5f;
@@ -147,6 +156,9 @@ namespace dishsoap::dsp
             pickHardness = excitation.pickHardness;
             stringGauge = excitation.stringGauge;
             pickPolarity = excitation.pickDirection < 0.0f ? -1.0f : 1.0f;
+            pluckBloom = std::clamp (excitation.pluckBloom, 0.0f, 1.0f);
+            fretNoise = std::clamp (excitation.fretNoise, 0.0f, 1.0f);
+            shimmer = std::clamp (excitation.shimmer, 0.0f, 1.0f);
 
             if (excitation.articulation == GuitarArticulation::palmMute)
             {
@@ -174,6 +186,20 @@ namespace dishsoap::dsp
             setFrequencyImmediately (effectiveFrequency);
 
             rngState = excitation.seed != 0 ? excitation.seed : 1u;
+            tensionCents = pluckBloom * (excitation.velocity * excitation.velocity)
+                         * (0.45f + stringGauge * 0.55f) * 24.0f;
+            tensionDecay = std::exp (-1.0f / std::max (1.0f, (float) sampleRate * 0.022f));
+            const float hardHit = std::max (0.0f, (excitation.velocity - 0.72f) / 0.28f);
+            buzzEnvelope = (excitation.articulation != GuitarArticulation::harmonic && fretNoise > 0.001f)
+                ? fretNoise * hardHit * (0.35f + stringGauge * 0.65f) : 0.0f;
+            buzzDecay = std::exp (-1.0f / std::max (1.0f, (float) sampleRate * 0.038f));
+            buzzFilterState = 0.0f;
+            slideNoiseEnvelope = 0.0f;
+            slideBpLow = slideBpBand = 0.0f;
+            shimmerPhase = 0.0f;
+            const float beatHz = 0.65f + (1.0f - stringGauge) * 1.15f
+                               + (float) (rngState & 7u) * 0.075f;
+            shimmerPhaseDelta = 6.28318530718f * beatHz / (float) sampleRate;
             const float clickSeconds = 0.0014f + (1.0f - pickHardness) * 0.0038f;
             pickTransientEnvelope = excitation.velocity
                 * (0.014f + pickHardness * 0.034f)
@@ -261,6 +287,16 @@ namespace dishsoap::dsp
             if (gesture == GuitarLegatoGesture::slide)
             {
                 setTargetFrequency (frequency, std::clamp (slideMilliseconds, 8.0f, 250.0f));
+                if (fretNoise > 0.001f)
+                {
+                    slideNoiseEnvelope = fretNoise * (0.30f + stringGauge * 0.70f)
+                                       * (0.45f + 0.55f * velocity) * 0.042f;
+                    const float squeakSeconds = std::clamp (slideMilliseconds * 0.00065f, 0.014f, 0.090f);
+                    slideNoiseDecay = std::exp (-1.0f / std::max (1.0f, (float) sampleRate * squeakSeconds));
+                    const float squeakHz = std::min ((float) sampleRate * 0.32f,
+                                                     2350.0f + (1.0f - stringGauge) * 1050.0f);
+                    slideBpF = 2.0f * std::sin (3.14159265f * squeakHz / (float) sampleRate);
+                }
                 return;
             }
 
@@ -332,7 +368,7 @@ namespace dishsoap::dsp
             }
         }
 
-        float render() noexcept
+        float render (float periodRatio = 1.0f) noexcept
         {
             if (! active || buffer.empty())
                 return 0.0f;
@@ -350,7 +386,13 @@ namespace dishsoap::dsp
                 tuningCountdown = 32;
             }
             tuningOffset += (targetTuningOffset - tuningOffset) * 0.125f;
-            currentDelay = std::clamp (currentPeriod - tuningOffset,
+            float modulatedPeriod = currentPeriod * periodRatio;
+            if (tensionCents > 1.0e-4f)
+            {
+                modulatedPeriod *= (1.0f - tensionCents * 0.00057762265f);
+                tensionCents *= tensionDecay;
+            }
+            currentDelay = std::clamp (modulatedPeriod - tuningOffset,
                                        palmAmount > 0.0f ? 4.0f : 2.0f, (float) buffer.size() - 4.0f);
             const float delayed = readCubic (currentDelay);
             const float averaged = 0.5f * (delayed + previousDelayed);
@@ -401,6 +443,18 @@ namespace dishsoap::dsp
                 ? readCubic (currentDelay * pickupPosition) : 0.0f;
             const float pickupSignal = (delayed - pickupTap * (0.58f * pickupAmount))
                                      / (1.0f + 0.28f * pickupAmount);
+            float sensed = pickupSignal;
+            if (shimmer > 0.001f)
+            {
+                shimmerPhase += shimmerPhaseDelta;
+                if (shimmerPhase >= 6.28318530718f) shimmerPhase -= 6.28318530718f;
+                const float mod = std::sin (shimmerPhase);
+                const float crossDelay = std::clamp (
+                    currentDelay * (0.23f + 0.016f * mod), 2.0f, (float) buffer.size() - 4.0f);
+                const float crossPlane = readCubic (crossDelay);
+                sensed = (sensed + (crossPlane - sensed) * (shimmer * 0.14f))
+                       * (1.0f + shimmer * 0.045f * std::sin (shimmerPhase * 1.37f));
+            }
 
             float transient = 0.0f;
             if (pickTransientEnvelope > 1.0e-7f)
@@ -417,7 +471,26 @@ namespace dishsoap::dsp
                 transient += std::sin (bridgePhase) * bridgeTransientEnvelope;
                 bridgeTransientEnvelope *= bridgeTransientDecay;
             }
-            const float rawOutput = pickupSignal * outputGain + transient;
+            if (buzzEnvelope > 1.0e-5f)
+            {
+                const float absSig = std::abs (sensed);
+                const float clipped = std::max (0.0f, absSig - 0.14f);
+                const float buzzRaw = (sensed >= 0.0f ? clipped : -clipped);
+                buzzFilterState += (buzzRaw - buzzFilterState)
+                    * (1.0f - std::exp (-6.28318530718f * 1800.0f / (float) sampleRate));
+                transient += (buzzRaw - buzzFilterState) * buzzEnvelope * 0.22f;
+                buzzEnvelope *= buzzDecay;
+            }
+            if (slideNoiseEnvelope > 1.0e-6f)
+            {
+                const float white = randomBipolar();
+                const float hp = white - slideBpLow - 0.28f * slideBpBand;
+                slideBpBand += slideBpF * hp;
+                slideBpLow += slideBpF * slideBpBand;
+                transient += slideBpBand * slideNoiseEnvelope;
+                slideNoiseEnvelope *= slideNoiseDecay;
+            }
+            const float rawOutput = sensed * outputGain + transient;
 
             // Keep the complete pickup signal—including the deliberately asymmetric pick and
             // bridge transients—centred before it reaches downstream pedals or amplifier stages.
@@ -610,6 +683,12 @@ namespace dishsoap::dsp
         float dispersionInput = 0.0f, dispersionOutput = 0.0f, externalExcitation = 0.0f;
         float palmFilterState = 0.0f, palmAmount = 0.0f, palmContactPosition = 0.05f, palmPole = 0.475f;
         float pickHardness = 0.68f, pickPolarity = 1.0f, stringGauge = 0.5f;
+        float pluckBloom = 0.0f, fretNoise = 0.0f, shimmer = 0.0f;
+        float tensionCents = 0.0f, tensionDecay = 0.999f;
+        float buzzEnvelope = 0.0f, buzzDecay = 0.999f, buzzFilterState = 0.0f;
+        float slideNoiseEnvelope = 0.0f, slideNoiseDecay = 0.999f;
+        float slideBpLow = 0.0f, slideBpBand = 0.0f, slideBpF = 0.35f;
+        float shimmerPhase = 0.0f, shimmerPhaseDelta = 0.0f;
         float transientNoiseState = 0.0f, pickTransientEnvelope = 0.0f;
         float bridgeTransientEnvelope = 0.0f, bridgePhase = 0.0f;
         float pickTransientDecay = 0.0f, bridgeTransientDecay = 0.0f;
@@ -1088,7 +1167,7 @@ namespace dishsoap::dsp
             strings[(size_t) stringIndex].trigger (guitarMidiFrequency (midiNote), excitation);
         }
 
-        std::array<float, 6> render() noexcept
+        std::array<float, 6> render (float periodRatio = 1.0f) noexcept
         {
             hasRendered = true;
             const float currentCoupling = couplingRamp.next();
@@ -1096,7 +1175,7 @@ namespace dishsoap::dsp
             float sum = 0.0f;
             for (int string = 0; string < 6; ++string)
             {
-                output[(size_t) string] = strings[(size_t) string].render();
+                output[(size_t) string] = strings[(size_t) string].render (periodRatio);
                 sum += output[(size_t) string];
             }
             if (currentCoupling > 0.0f)

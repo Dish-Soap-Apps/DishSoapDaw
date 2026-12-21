@@ -196,13 +196,16 @@ namespace
 TEST_CASE_METHOD (GuitarJuceFixture, "Guitar processor exposes a validated production-oriented factory bank")
 {
     GuitarProcessor processor;
-    CHECK (processor.getNumPrograms() == 38);
+    CHECK (processor.getNumPrograms() == 44);
     CHECK (processor.getProgramName (0) == "Init");
     CHECK (processor.getProgramName (8) == "Rhythm: Thrash Double");
     CHECK (processor.getProgramName (9) == "Drop D: Modern Tight");
     CHECK (processor.getProgramName (12) == "Picked: Soft Pick");
     CHECK (processor.getProgramName (16) == "Palm Mute: Single Notes");
     CHECK (processor.getProgramName (19) == "Chug: Metal Gallop");
+    CHECK (processor.getProgramName (38) == "Studio: Strat Glass");
+    CHECK (processor.getProgramName (42) == "Metal: Modern Djent DI");
+    CHECK (processor.getProgramName (43) == "Acoustic: Shimmer Strum");
     CHECK (processor.apvts.getParameter ("pickhard") != nullptr);
     CHECK (processor.apvts.getParameter ("palmtight") != nullptr);
     CHECK (processor.apvts.getParameter ("palmpos") != nullptr);

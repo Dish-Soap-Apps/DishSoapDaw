@@ -121,7 +121,8 @@ namespace dishsoap
         float doubleVariation = 0.0f;
         using GainRamp = juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>;
         std::array<std::array<std::array<GainRamp, 2>, 6>, 2> panGains;
-        GainRamp levelGain, doubleGain;
+        GainRamp levelGain, doubleGain, vibratoDepthRamp;
+        float vibratoAmount = 0.0f, vibratoPhase = 0.0f;
         float previousMixWidth = -1.0f, previousMixDouble = -1.0f;
         float slideMilliseconds = 72.0f, midiSlideMilliseconds = -1.0f;
         float releaseSeconds = 0.22f, bodySize = 0.55f, bodyMaterial = 0.55f, bodyAmount = 0.35f;

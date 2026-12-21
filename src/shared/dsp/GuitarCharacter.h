@@ -16,8 +16,8 @@ namespace dishsoap::dsp
         void prepare (double rate, int profile = 0) noexcept
         {
             rate = std::max (8000.0, rate);
-            filters[0].prepare (rate, 3200.0, 0.82);
-            filters[1].prepare (rate, 4700.0, 1.05);
+            filters[0].prepare (rate, 2750.0, 1.32); // Humbucker: warm +3.1 dB midrange RLC hump + rolled top
+            filters[1].prepare (rate, 4450.0, 1.48); // Single Coil: glassy +3.9 dB Strat/Tele chime peak
             slew = (float) (1.0 - std::exp (-1.0 / (rate * 0.005)));
             setProfile (profile);
             weights = targets;

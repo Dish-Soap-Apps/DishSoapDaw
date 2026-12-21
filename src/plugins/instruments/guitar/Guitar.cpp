@@ -62,6 +62,11 @@ namespace dishsoap
         // existing part plays. Off keeps the plugin's original MIDI behaviour.
         choice ("chord", "Chord", { "Off", "Power 5", "Power 5 + Octave",
                                     "Major", "Minor", "Sus2", "Sus4" }, 0);
+        // Appended realism & expression parameters (indices 30..33).
+        value ("bloom",     "Pluck Bloom",    0.0f, 1.0f, 0.001f, 1.0f, 0.0f);
+        value ("fretnoise", "Fret & Slide",   0.0f, 1.0f, 0.001f, 1.0f, 0.0f);
+        value ("shimmer",   "String Shimmer", 0.0f, 1.0f, 0.001f, 1.0f, 0.0f);
+        value ("vibrato",   "Vibrato",        0.0f, 1.0f, 0.001f, 1.0f, 0.0f);
         return result;
     }
 
@@ -80,7 +85,8 @@ namespace dishsoap
             { "body", 0.42f }, { "bodysize", 0.58f }, { "material", 0.62f },
             { "coupling", 0.40f }, { "width", 0.68f }, { "double", 0.0f },
             { "bendrange", 2 }, { "level", -3.0f }, { "lowtuning", 0 },
-            { "pickupvoice", 0 }, { "doublefeel", 0 }, { "chord", 0 }
+            { "pickupvoice", 0 }, { "doublefeel", 0 }, { "chord", 0 },
+            { "bloom", 0.0f }, { "fretnoise", 0.0f }, { "shimmer", 0.0f }, { "vibrato", 0.0f }
         };
         auto preset = [&defaults] (juce::String name, std::vector<KV> changes)
         {
@@ -280,9 +286,52 @@ namespace dishsoap
                 { "direction", 0 }, { "strum", 62 }, { "humanize", 0.2f },
                 { "pickpos", 0.3f }, { "brightness", 0.66f }, { "body", 0.58f },
                 { "decay", 4.6f }, { "release", 0.34f }, { "width", 0.78f },
-                { "level", -6.0f } })
+                { "level", -6.0f } }),
+            // Studio / Metal / Acoustic presets showcasing RLC pickups, pluck bloom,
+            // fret & slide noise, two-plane shimmer and finger vibrato.
+            preset ("Studio: Strat Glass", { { "pickupvoice", 2 }, { "pickup", 0.19f },
+                { "pickupamt", 0.80f }, { "pickpos", 0.26f }, { "pickhard", 0.58f },
+                { "brightness", 0.86f }, { "decay", 5.4f }, { "release", 0.40f },
+                { "body", 0.28f }, { "coupling", 0.24f }, { "bloom", 0.35f },
+                { "fretnoise", 0.25f }, { "shimmer", 0.55f }, { "vibrato", 0.10f },
+                { "width", 0.42f }, { "level", -6.0f } }),
+            preset ("Studio: Tele Twang", { { "pickupvoice", 2 }, { "pickup", 0.085f },
+                { "pickupamt", 0.88f }, { "pickpos", 0.14f }, { "pickhard", 0.84f },
+                { "brightness", 0.90f }, { "decay", 4.2f }, { "release", 0.22f },
+                { "body", 0.22f }, { "coupling", 0.16f }, { "bloom", 0.48f },
+                { "fretnoise", 0.32f }, { "shimmer", 0.30f },
+                { "width", 0.28f }, { "level", -6.0f } }),
+            preset ("Studio: LP Vintage Rock", { { "pickupvoice", 1 }, { "pickup", 0.12f },
+                { "pickupamt", 0.78f }, { "pickpos", 0.19f }, { "pickhard", 0.78f },
+                { "brightness", 0.80f }, { "decay", 4.6f }, { "release", 0.24f },
+                { "body", 0.20f }, { "coupling", 0.14f }, { "double", 0.30f },
+                { "doublefeel", 0.40f }, { "bloom", 0.45f }, { "fretnoise", 0.30f },
+                { "shimmer", 0.38f }, { "width", 0.72f }, { "level", -7.0f } }),
+            preset ("Studio: Expressive Lead", { { "pickupvoice", 1 }, { "legato", 1 },
+                { "slidetime", 65.0f }, { "pickup", 0.24f }, { "pickupamt", 0.76f },
+                { "pickpos", 0.24f }, { "pickhard", 0.72f }, { "brightness", 0.84f },
+                { "decay", 5.6f }, { "release", 0.30f }, { "body", 0.18f },
+                { "coupling", 0.10f }, { "bloom", 0.38f }, { "fretnoise", 0.35f },
+                { "shimmer", 0.42f }, { "vibrato", 0.24f },
+                { "width", 0.15f }, { "level", -6.0f } }),
+            preset ("Metal: Modern Djent DI", { { "lowtuning", 1 }, { "pickupvoice", 1 },
+                { "mode", 2 }, { "articulation", 1 }, { "legato", 0 }, { "strum", 3.0f },
+                { "humanize", 0.04f }, { "pickpos", 0.11f }, { "pickhard", 0.96f },
+                { "pickup", 0.055f }, { "pickupamt", 0.90f }, { "palmtight", 0.93f },
+                { "palmpos", 0.036f }, { "brightness", 0.88f }, { "decay", 0.24f },
+                { "release", 0.038f }, { "body", 0.04f }, { "coupling", 0.025f },
+                { "double", 0.72f }, { "doublefeel", 0.35f }, { "bloom", 0.68f },
+                { "fretnoise", 0.42f }, { "width", 0.95f }, { "level", -9.0f } }),
+            preset ("Acoustic: Shimmer Strum", { { "pickupvoice", 0 }, { "mode", 1 },
+                { "strum", 56.0f }, { "humanize", 0.22f }, { "pickpos", 0.31f },
+                { "pickhard", 0.52f }, { "pickup", 0.26f }, { "pickupamt", 0.42f },
+                { "brightness", 0.74f }, { "decay", 5.8f }, { "release", 0.42f },
+                { "body", 0.74f }, { "bodysize", 0.68f }, { "material", 0.56f },
+                { "coupling", 0.48f }, { "double", 0.35f }, { "doublefeel", 0.65f },
+                { "bloom", 0.28f }, { "fretnoise", 0.38f }, { "shimmer", 0.68f },
+                { "width", 0.84f }, { "level", -7.0f } })
         };
-        jassert (factoryPresets.size() == 38);
+        jassert (factoryPresets.size() == 44);
         jassert (validateFactoryPrograms().wasOk());
     }
 
@@ -317,6 +366,7 @@ namespace dishsoap
         for (auto& fret : uiFret)
             fret.store (-1, std::memory_order_relaxed);
         currentPitchWheel = modWheel = channelPressure = 0.0f;
+        vibratoPhase = 0.0f;
         for (auto& bank : banks)
             bank.prepare (hostRate);
         for (auto& body : bodies)
@@ -336,7 +386,7 @@ namespace dishsoap
             gain.reset (hostRate, 0.01);
             gain.setCurrentAndTargetValue (target);
         };
-        prime (levelGain); prime (doubleGain);
+        prime (levelGain); prime (doubleGain); prime (vibratoDepthRamp);
         for (auto& bank : panGains)
             for (auto& string : bank)
                 for (auto& gain : string) prime (gain);
@@ -399,6 +449,12 @@ namespace dishsoap
         baseExcitation.brightness = brightness;
         baseExcitation.decaySeconds = get ("decay");
         baseExcitation.stiffness = get ("stiffness");
+        baseExcitation.pluckBloom = get ("bloom");
+        baseExcitation.fretNoise = get ("fretnoise");
+        baseExcitation.shimmer = get ("shimmer");
+        vibratoAmount = get ("vibrato");
+        vibratoDepthRamp.setTargetValue (
+            juce::jlimit (0.0f, 1.0f, vibratoAmount + modWheel * 0.65f) * 0.35f);
         uiEffectiveArticulation.store ((int) effectiveArticulation(), std::memory_order_relaxed);
 
         updateActiveBrightness();
@@ -777,6 +833,9 @@ namespace dishsoap
                 bank.string (string).setPickup (baseExcitation.pickupPosition, baseExcitation.pickupAmount);
         }
         updateActiveBrightness();
+        vibratoPhase = 0.0f;
+        vibratoDepthRamp.setCurrentAndTargetValue (
+            juce::jlimit (0.0f, 1.0f, vibratoAmount + modWheel * 0.65f) * 0.35f);
         for (auto& body : bodies)
             body.reset();
         for (auto& bank : pickupColours)
@@ -895,6 +954,8 @@ namespace dishsoap
                 {
                     modWheel = (float) event.value / 127.0f;
                     updateActiveBrightness();
+                    vibratoDepthRamp.setTargetValue (
+                        juce::jlimit (0.0f, 1.0f, vibratoAmount + modWheel * 0.65f) * 0.35f);
                 }
                 else if (event.note == 64)
                 {
@@ -918,10 +979,13 @@ namespace dishsoap
                 {
                     sustainPedal = midiLegatoEnabled = midiForceSlide = false;
                     currentPitchWheel = modWheel = channelPressure = 0.0f;
+                    vibratoPhase = 0.0f;
                     midiSlideMilliseconds = -1.0f;
                     releasePedalNotes();
                     updateActivePitch();
                     updateActiveBrightness();
+                    vibratoDepthRamp.setTargetValue (
+                        juce::jlimit (0.0f, 1.0f, vibratoAmount + modWheel * 0.65f) * 0.35f);
                 }
                 break;
             case EventType::pressure:
@@ -950,9 +1014,18 @@ namespace dishsoap
         {
             float left = 0.0f, right = 0.0f;
             const float currentDoubleGain = doubleGain.getNextValue();
+            const float vibSemitones = vibratoDepthRamp.getNextValue();
+            float vibRatio = 1.0f;
+            if (vibSemitones > 1.0e-6f)
+            {
+                vibratoPhase += 6.28318530718f * 5.55f / (float) hostRate;
+                if (vibratoPhase >= 6.28318530718f) vibratoPhase -= 6.28318530718f;
+                const float cents = std::sin (vibratoPhase) * vibSemitones * 100.0f;
+                vibRatio = 1.0f - cents * 0.00057762265f;
+            }
             for (int bank = 0; bank < 2; ++bank)
             {
-                const auto strings = banks[(size_t) bank].render();
+                const auto strings = banks[(size_t) bank].render (vibRatio);
                 float bankLeft = 0.0f, bankRight = 0.0f;
                 for (int string = 0; string < 6; ++string)
                 {
