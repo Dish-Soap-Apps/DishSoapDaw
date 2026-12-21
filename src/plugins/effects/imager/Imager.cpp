@@ -30,36 +30,53 @@ namespace dishsoap
                    NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f));
         l.add (std::make_unique<AudioParameterChoice> (
                    ParameterID { "mono", 1 }, "Mono", StringArray { "Stereo", "Mono" }, 0));
+        // Appended studio utility controls (preserving legacy parameter indices 0..6).
+        l.add (std::make_unique<AudioParameterFloat> (
+                   ParameterID { "balance", 1 }, "Balance",
+                   NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f));
+        l.add (std::make_unique<AudioParameterBool> (
+                   ParameterID { "invert_l", 1 }, "Invert L", false));
+        l.add (std::make_unique<AudioParameterBool> (
+                   ParameterID { "invert_r", 1 }, "Invert R", false));
+        l.add (std::make_unique<AudioParameterBool> (
+                   ParameterID { "swap_lr", 1 }, "Swap L/R", false));
         return l;
     }
 
     ImagerProcessor::ImagerProcessor()
         : PluginBase ("Dish Soap Imager", layout(), false)
     {
-        wLoParam  = apvts.getRawParameterValue ("wlo");
-        wMidParam = apvts.getRawParameterValue ("wmid");
-        wHiParam  = apvts.getRawParameterValue ("whi");
-        xLoParam  = apvts.getRawParameterValue ("xlo");
-        xHiParam  = apvts.getRawParameterValue ("xhi");
-        gainParam = apvts.getRawParameterValue ("gain");
-        monoParam = apvts.getRawParameterValue ("mono");
+        wLoParam     = apvts.getRawParameterValue ("wlo");
+        wMidParam    = apvts.getRawParameterValue ("wmid");
+        wHiParam     = apvts.getRawParameterValue ("whi");
+        xLoParam     = apvts.getRawParameterValue ("xlo");
+        xHiParam     = apvts.getRawParameterValue ("xhi");
+        gainParam    = apvts.getRawParameterValue ("gain");
+        monoParam    = apvts.getRawParameterValue ("mono");
+        balanceParam = apvts.getRawParameterValue ("balance");
+        invertLParam = apvts.getRawParameterValue ("invert_l");
+        invertRParam = apvts.getRawParameterValue ("invert_r");
+        swapLRParam  = apvts.getRawParameterValue ("swap_lr");
 
         factoryPresets = {
-            { "Bass Mono",   { { "wlo", 0.0f }, { "wmid", 1.0f }, { "whi", 1.3f }, { "xlo", 150.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
-            { "Wide Highs",  { { "wlo", 1.0f }, { "wmid", 1.2f }, { "whi", 1.7f }, { "xlo", 250.0f }, { "xhi", 4000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
-            { "Narrow",      { { "wlo", 0.6f }, { "wmid", 0.6f }, { "whi", 0.6f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
-            { "Mono Check",  { { "wlo", 1.0f }, { "wmid", 1.0f }, { "whi", 1.0f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 1.0f } } },
-            { "Init",        { { "wlo", 1.0f }, { "wmid", 1.0f }, { "whi", 1.0f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
+            { "Bass Mono",   { { "wlo", 0.0f }, { "wmid", 1.0f }, { "whi", 1.3f }, { "xlo", 150.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Wide Highs",  { { "wlo", 1.0f }, { "wmid", 1.2f }, { "whi", 1.7f }, { "xlo", 250.0f }, { "xhi", 4000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Narrow",      { { "wlo", 0.6f }, { "wmid", 0.6f }, { "whi", 0.6f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Mono Check",  { { "wlo", 1.0f }, { "wmid", 1.0f }, { "whi", 1.0f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 1.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Init",        { { "wlo", 1.0f }, { "wmid", 1.0f }, { "whi", 1.0f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
             // -- Mix-bus safe --
-            { "Master Glue", { { "wlo", 0.8f }, { "wmid", 1.05f }, { "whi", 1.25f }, { "xlo", 120.0f }, { "xhi", 3500.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
-            { "Sub Tight",   { { "wlo", 0.0f }, { "wmid", 1.0f }, { "whi", 1.1f }, { "xlo", 100.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
+            { "Master Glue", { { "wlo", 0.8f }, { "wmid", 1.05f }, { "whi", 1.25f }, { "xlo", 120.0f }, { "xhi", 3500.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Sub Tight",   { { "wlo", 0.0f }, { "wmid", 1.0f }, { "whi", 1.1f }, { "xlo", 100.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
             // -- Wide --
-            { "Big Wide",    { { "wlo", 0.7f }, { "wmid", 1.4f }, { "whi", 1.8f }, { "xlo", 180.0f }, { "xhi", 2500.0f }, { "gain", -1.0f }, { "mono", 0.0f } } },
-            { "Pad Spread",  { { "wlo", 1.0f }, { "wmid", 1.5f }, { "whi", 1.6f }, { "xlo", 300.0f }, { "xhi", 2000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
-            { "Drum Overheads", { { "wlo", 0.5f }, { "wmid", 1.2f }, { "whi", 1.5f }, { "xlo", 200.0f }, { "xhi", 4000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
+            { "Big Wide",    { { "wlo", 0.7f }, { "wmid", 1.4f }, { "whi", 1.8f }, { "xlo", 180.0f }, { "xhi", 2500.0f }, { "gain", -1.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Pad Spread",  { { "wlo", 1.0f }, { "wmid", 1.5f }, { "whi", 1.6f }, { "xlo", 300.0f }, { "xhi", 2000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Drum Overheads", { { "wlo", 0.5f }, { "wmid", 1.2f }, { "whi", 1.5f }, { "xlo", 200.0f }, { "xhi", 4000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
             // -- Focus --
-            { "Lead Focus",  { { "wlo", 0.8f }, { "wmid", 0.7f }, { "whi", 1.1f }, { "xlo", 200.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
-            { "Vinyl Safe",  { { "wlo", 0.0f }, { "wmid", 0.9f }, { "whi", 1.0f }, { "xlo", 300.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f } } },
+            { "Lead Focus",  { { "wlo", 0.8f }, { "wmid", 0.7f }, { "whi", 1.1f }, { "xlo", 200.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Vinyl Safe",  { { "wlo", 0.0f }, { "wmid", 0.9f }, { "whi", 1.0f }, { "xlo", 300.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            // -- Utility --
+            { "Polarity Fix L", { { "wlo", 1.0f }, { "wmid", 1.0f }, { "whi", 1.0f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 1.0f }, { "invert_r", 0.0f }, { "swap_lr", 0.0f } } },
+            { "Swap Channels",  { { "wlo", 1.0f }, { "wmid", 1.0f }, { "whi", 1.0f }, { "xlo", 250.0f }, { "xhi", 3000.0f }, { "gain", 0.0f }, { "mono", 0.0f }, { "balance", 0.0f }, { "invert_l", 0.0f }, { "invert_r", 0.0f }, { "swap_lr", 1.0f } } },
         };
     }
 
@@ -76,6 +93,10 @@ namespace dishsoap
         wMidS.reset (sampleRate, 0.02); wMidS.setCurrentAndTargetValue (mono ? 0.0f : wMidParam->load());
         wHiS.reset  (sampleRate, 0.02); wHiS.setCurrentAndTargetValue  (mono ? 0.0f : wHiParam->load());
         gainS.reset (sampleRate, 0.02); gainS.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (gainParam->load()));
+        balanceS.reset (sampleRate, 0.02);  balanceS.setCurrentAndTargetValue (balanceParam->load());
+        invLS.reset    (sampleRate, 0.005); invLS.setCurrentAndTargetValue    (invertLParam->load() > 0.5f ? -1.0f : 1.0f);
+        invRS.reset    (sampleRate, 0.005); invRS.setCurrentAndTargetValue    (invertRParam->load() > 0.5f ? -1.0f : 1.0f);
+        swapS.reset    (sampleRate, 0.005); swapS.setCurrentAndTargetValue    (swapLRParam->load()  > 0.5f ?  1.0f : 0.0f);
         for (auto& v : scopeInL) v.store (0.0f, std::memory_order_relaxed);
         for (auto& v : scopeInR) v.store (0.0f, std::memory_order_relaxed);
         for (auto& v : scopeL) v.store (0.0f, std::memory_order_relaxed);
@@ -94,13 +115,17 @@ namespace dishsoap
         wMidS.setTargetValue (mono ? 0.0f : wMidParam->load());
         wHiS.setTargetValue  (mono ? 0.0f : wHiParam->load());
         gainS.setTargetValue (juce::Decibels::decibelsToGain (gainParam->load()));
+        balanceS.setTargetValue (balanceParam->load());
+        invLS.setTargetValue    (invertLParam->load() > 0.5f ? -1.0f : 1.0f);
+        invRS.setTargetValue    (invertRParam->load() > 0.5f ? -1.0f : 1.0f);
+        swapS.setTargetValue    (swapLRParam->load()  > 0.5f ?  1.0f : 0.0f);
 
         const int numSamples = buffer.getNumSamples();
 
         if (buffer.getNumChannels() < 2)
         {
             for (int n = 0; n < numSamples; ++n)
-                buffer.setSample (0, n, buffer.getSample (0, n) * gainS.getNextValue());
+                buffer.setSample (0, n, buffer.getSample (0, n) * invLS.getNextValue() * gainS.getNextValue());
             return;
         }
 
@@ -118,8 +143,16 @@ namespace dishsoap
         {
             const float wLo = wLoS.getNextValue(), wMid = wMidS.getNextValue(), wHi = wHiS.getNextValue();
             const float g = gainS.getNextValue();
+            const float bal = balanceS.getNextValue();
+            const float invL = invLS.getNextValue(), invR = invRS.getNextValue();
+            const float sw = swapS.getNextValue();
 
-            const float inL = buffer.getSample (0, n), inR = buffer.getSample (1, n);
+            const float rawL = buffer.getSample (0, n), rawR = buffer.getSample (1, n);
+            const float swappedL = rawL + sw * (rawR - rawL);
+            const float swappedR = rawR + sw * (rawL - rawR);
+            const float inL = swappedL * invL;
+            const float inR = swappedR * invR;
+
             float loL, midL, hiL, loR, midR, hiR;
             xo[0].split (inL, loL, midL, hiL);
             xo[1].split (inR, loR, midR, hiR);
@@ -135,16 +168,18 @@ namespace dishsoap
             band (midL, midR, wMid, l1, r1);
             band (hiL, hiR, wHi, l2, r2);
 
-            const float outL = (l0 + l1 + l2) * g;
-            const float outR = (r0 + r1 + r2) * g;
+            const float balL = bal > 0.0f ? 1.0f - bal : 1.0f;
+            const float balR = bal < 0.0f ? 1.0f + bal : 1.0f;
+            const float outL = (l0 + l1 + l2) * g * balL;
+            const float outR = (r0 + r1 + r2) * g * balR;
             buffer.setSample (0, n, outL);
             buffer.setSample (1, n, outR);
 
             sLR += (double) outL * outR; sLL += (double) outL * outL; sRR += (double) outR * outR;
 
             const int w = scopeWrite.load (std::memory_order_relaxed);
-            scopeInL[(size_t) w].store (inL, std::memory_order_relaxed);
-            scopeInR[(size_t) w].store (inR, std::memory_order_relaxed);
+            scopeInL[(size_t) w].store (rawL, std::memory_order_relaxed);
+            scopeInR[(size_t) w].store (rawR, std::memory_order_relaxed);
             scopeL[(size_t) w].store (outL, std::memory_order_relaxed);
             scopeR[(size_t) w].store (outR, std::memory_order_relaxed);
             scopeWrite.store ((w + 1) % scopeN, std::memory_order_relaxed);

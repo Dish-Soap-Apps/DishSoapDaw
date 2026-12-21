@@ -5,6 +5,7 @@
 #include "dsp/Dynamics.h"
 #include "dsp/DelayLine.h"
 #include "dsp/Biquad.h"
+#include "dsp/AntialiasedNonlinearity.h"
 #include <array>
 
 namespace dishsoap
@@ -47,7 +48,12 @@ namespace dishsoap
         dsp::Biquad scHP[2];
         float lastScFreq = -1.0f;
         double sr = 44100.0;
-        juce::SmoothedValue<float> makeup;
+        juce::SmoothedValue<float> makeup, mixS;
+        float rmsState = 0.0f;
+        float rmsAlpha = 0.01f;
+        float slowGrEnv = 0.0f;
+        float slowGrAlpha = 0.001f;
+        std::array<dsp::AntialiasedTanh, 2> charSat;
 
         // 5 ms lookahead: detect on the incoming signal, apply the gain to a
         // delayed copy — the gain has already ducked when a transient arrives.
@@ -65,7 +71,11 @@ namespace dishsoap
         std::atomic<float>* attackParam  = nullptr;
         std::atomic<float>* releaseParam = nullptr;
         std::atomic<float>* kneeParam    = nullptr;
-        std::atomic<float>* makeupParam  = nullptr;
-        std::atomic<float>* scFreqParam  = nullptr;
+        std::atomic<float>* makeupParam   = nullptr;
+        std::atomic<float>* scFreqParam   = nullptr;
+        std::atomic<float>* mixParam      = nullptr;
+        std::atomic<float>* detectorParam = nullptr;
+        std::atomic<float>* autoRelParam  = nullptr;
+        std::atomic<float>* modeParam     = nullptr;
     };
 }

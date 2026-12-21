@@ -39,18 +39,45 @@ namespace dishsoap
             dial ("xhi").setTooltip ("Crossover: the frequency where the mid band ends and the high band begins.");
             dial ("gain").setTooltip ("Output level.");
 
-            monoButton.setButtonText ("MONO");
-            monoButton.setClickingTogglesState (true);
-            monoButton.setColour (juce::TextButton::buttonColourId, pui::panelHi);
-            monoButton.setColour (juce::TextButton::buttonOnColourId, pui::warn);
-            monoButton.setColour (juce::TextButton::textColourOffId, pui::dim);
-            monoButton.setColour (juce::TextButton::textColourOnId, pui::bg0);
-            monoButton.setTooltip ("Folds the whole sound to mono, whatever the width dials say.");
-            addAndMakeVisible (monoButton);
+            auto styleUtilityBtn = [this] (juce::TextButton& b, const char* label,
+                                           juce::Colour onCol, const char* tip)
+            {
+                b.setButtonText (label);
+                b.setClickingTogglesState (true);
+                b.setColour (juce::TextButton::buttonColourId, pui::panelHi);
+                b.setColour (juce::TextButton::buttonOnColourId, onCol);
+                b.setColour (juce::TextButton::textColourOffId, pui::dim);
+                b.setColour (juce::TextButton::textColourOnId, pui::bg0);
+                b.setTooltip (tip);
+                addAndMakeVisible (b);
+            };
+            styleUtilityBtn (monoButton, "MONO",  pui::warn,    "Folds the whole sound to mono, whatever the width dials say.");
+            styleUtilityBtn (invLButton, "INV L", pui::accent2, "Inverts polarity of the left channel (180 degrees).");
+            styleUtilityBtn (invRButton, "INV R", pui::accent2, "Inverts polarity of the right channel (180 degrees).");
+            styleUtilityBtn (swapButton, "SWAP",  pui::accent,  "Swaps left and right channels before width processing.");
             monoAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "mono", monoButton);
+            invLAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "invert_l", invLButton);
+            invRAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "invert_r", invRButton);
+            swapAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "swap_lr", swapButton);
+
+            balanceSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+            balanceSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 18);
+            balanceSlider.setColour (juce::Slider::textBoxTextColourId, pui::dim);
+            balanceSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            balanceSlider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            balanceSlider.setTooltip ("Stereo output balance (L / C / R).");
+            addAndMakeVisible (balanceSlider);
+            balanceAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, "balance", balanceSlider);
+            balanceSlider.textFromValueFunction = [] (double v)
+            {
+                const int pct = juce::roundToInt (v * 100.0);
+                if (pct == 0) return juce::String ("C");
+                return pct < 0 ? juce::String (-pct) + "L" : juce::String (pct) + "R";
+            };
+            balanceSlider.updateText();
 
             updateActive();
-            setSize (680, 350);
+            setSize (680, 404);
             startTimerHz (30);
         }
         ~ImagerEditor() override { stopTimer(); setLookAndFeel (nullptr); }
@@ -80,6 +107,8 @@ namespace dishsoap
                 g.setColour (dim); g.setFont (juce::FontOptions (10.5f));
                 g.drawText (k.label, k.labelArea, juce::Justification::centred);
             }
+            g.setColour (dim); g.setFont (juce::FontOptions (10.5f));
+            g.drawText ("Balance", balanceLabelArea, juce::Justification::centredLeft);
 
             paintGonio (g, gonioCard.reduced (12).withTrimmedTop (14));
             paintCorr  (g, corrCard, corrCard.reduced (12).withTrimmedTop (14));
@@ -93,8 +122,19 @@ namespace dishsoap
             gonioCard = body;
 
             auto cc = controlsCard.reduced (10); cc.removeFromTop (18);
-            auto monoRow = cc.removeFromBottom (pui::knobgrid::control); cc.removeFromBottom (10);
-            monoButton.setBounds (monoRow.reduced (40, 0));
+            auto utilRow = cc.removeFromBottom (pui::knobgrid::control);
+            cc.removeFromBottom (8);
+            const int btnGap = 6;
+            const int btnW = (utilRow.getWidth() - 3 * btnGap) / 4;
+            monoButton.setBounds (utilRow.removeFromLeft (btnW)); utilRow.removeFromLeft (btnGap);
+            invLButton.setBounds (utilRow.removeFromLeft (btnW)); utilRow.removeFromLeft (btnGap);
+            invRButton.setBounds (utilRow.removeFromLeft (btnW)); utilRow.removeFromLeft (btnGap);
+            swapButton.setBounds (utilRow);
+
+            auto balRow = cc.removeFromBottom (24);
+            cc.removeFromBottom (8);
+            balanceLabelArea = balRow.removeFromLeft (48);
+            balanceSlider.setBounds (balRow);
 
             // A 3 x 2 grid of dials: the name just above each dial and a row
             // gap under each read-out (pui::knobgrid sizes, the dials taking
@@ -266,8 +306,11 @@ namespace dishsoap
         juce::AudioProcessorValueTreeState& state;
         pui::ArcKnobLNF lnf;
         std::map<juce::String, Knob> knobs;
-        juce::TextButton monoButton;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAttach;
+        juce::TextButton monoButton, invLButton, invRButton, swapButton;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAttach, invLAttach, invRAttach, swapAttach;
+        juce::Slider balanceSlider;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> balanceAttach;
+        juce::Rectangle<int> balanceLabelArea;
         juce::Rectangle<int> controlsCard, gonioCard, corrCard;
 
         // Tooltips need a window of their own: the host's does not see this editor.

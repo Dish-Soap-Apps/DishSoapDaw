@@ -19,25 +19,38 @@ namespace dishsoap
         l.add (std::make_unique<AudioParameterFloat> (
                    ParameterID { "release", 1 }, "Release",
                    NormalisableRange<float> (1.0f, 500.0f, 1.0f, 0.4f), 80.0f, unit ("ms")));
+        // Appended after legacy parameters (0..2) so saved automation/indices stay intact.
+        l.add (std::make_unique<AudioParameterFloat> (
+                   ParameterID { "clip", 1 }, "Soft Clip",
+                   NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f));
+        l.add (std::make_unique<AudioParameterBool> (
+                   ParameterID { "auto_rel", 1 }, "Auto Release", false));
+        l.add (std::make_unique<AudioParameterBool> (
+                   ParameterID { "true_peak", 1 }, "True Peak", true));
         return l;
     }
 
     LimiterProcessor::LimiterProcessor()
         : PluginBase ("Dish Soap Limiter", layout(), false)
     {
-        gainParam    = apvts.getRawParameterValue ("gain");
-        ceilingParam = apvts.getRawParameterValue ("ceiling");
-        releaseParam = apvts.getRawParameterValue ("release");
+        gainParam     = apvts.getRawParameterValue ("gain");
+        ceilingParam  = apvts.getRawParameterValue ("ceiling");
+        releaseParam  = apvts.getRawParameterValue ("release");
+        clipParam     = apvts.getRawParameterValue ("clip");
+        autoRelParam  = apvts.getRawParameterValue ("auto_rel");
+        truePeakParam = apvts.getRawParameterValue ("true_peak");
 
         factoryPresets = {
-            { "Init",           { { "gain", 0.0f },  { "ceiling", -0.3f }, { "release", 150.0f } } },
-            { "Transparent",    { { "gain", 0.0f },  { "ceiling", -0.3f }, { "release", 120.0f } } },
-            { "Safety Catch",   { { "gain", 0.0f },  { "ceiling", -1.0f }, { "release", 200.0f } } },
-            { "Streaming -1dB", { { "gain", 3.0f },  { "ceiling", -1.0f }, { "release", 100.0f } } },
-            { "Loud Master",    { { "gain", 6.0f },  { "ceiling", -0.3f }, { "release", 60.0f } } },
-            { "Bus Trim",       { { "gain", 2.0f },  { "ceiling", -0.5f }, { "release", 180.0f } } },
-            { "Drum Bus Tame",  { { "gain", 4.0f },  { "ceiling", -0.5f }, { "release", 45.0f } } },
-            { "Brick Wall",     { { "gain", 12.0f }, { "ceiling", -0.1f }, { "release", 30.0f } } },
+            { "Init",           { { "gain", 0.0f },  { "ceiling", -0.3f }, { "release", 150.0f }, { "clip", 0.0f }, { "auto_rel", 0.0f }, { "true_peak", 1.0f } } },
+            { "Transparent",    { { "gain", 0.0f },  { "ceiling", -0.3f }, { "release", 120.0f }, { "clip", 0.0f }, { "auto_rel", 0.0f }, { "true_peak", 1.0f } } },
+            { "Safety Catch",   { { "gain", 0.0f },  { "ceiling", -1.0f }, { "release", 200.0f }, { "clip", 0.0f }, { "auto_rel", 0.0f }, { "true_peak", 1.0f } } },
+            { "Streaming -1dB", { { "gain", 3.0f },  { "ceiling", -1.0f }, { "release", 100.0f }, { "clip", 0.0f }, { "auto_rel", 1.0f }, { "true_peak", 1.0f } } },
+            { "Loud Master",    { { "gain", 6.0f },  { "ceiling", -0.3f }, { "release", 60.0f },  { "clip", 0.0f }, { "auto_rel", 0.0f }, { "true_peak", 1.0f } } },
+            { "Bus Trim",       { { "gain", 2.0f },  { "ceiling", -0.5f }, { "release", 180.0f }, { "clip", 0.0f }, { "auto_rel", 0.0f }, { "true_peak", 1.0f } } },
+            { "Drum Bus Tame",  { { "gain", 4.0f },  { "ceiling", -0.5f }, { "release", 45.0f },  { "clip", 0.0f }, { "auto_rel", 0.0f }, { "true_peak", 1.0f } } },
+            { "Brick Wall",     { { "gain", 12.0f }, { "ceiling", -0.1f }, { "release", 30.0f },  { "clip", 0.0f }, { "auto_rel", 0.0f }, { "true_peak", 1.0f } } },
+            { "Mastering Auto",   { { "gain", 4.0f }, { "ceiling", -1.0f }, { "release", 80.0f }, { "clip", 0.15f }, { "auto_rel", 1.0f }, { "true_peak", 1.0f } } },
+            { "Loud Clip + Limit",{ { "gain", 8.0f }, { "ceiling", -0.3f }, { "release", 50.0f }, { "clip", 0.45f }, { "auto_rel", 1.0f }, { "true_peak", 1.0f } } },
         };
     }
 
@@ -76,7 +89,11 @@ namespace dishsoap
     {
         juce::ScopedNoDenormals noDenormals;
 
-        limiter.setParams (ceilingParam->load(), releaseParam->load());
+        limiter.setParams (ceilingParam->load(),
+                           releaseParam->load(),
+                           autoRelParam->load() > 0.5f,
+                           truePeakParam->load() > 0.5f,
+                           clipParam->load());
         inGain.setTargetValue (juce::Decibels::decibelsToGain (gainParam->load()));
 
         const int numSamples  = buffer.getNumSamples();

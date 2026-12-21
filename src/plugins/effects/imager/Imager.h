@@ -66,14 +66,19 @@ namespace dishsoap
         XOver xo[2];
         float lastXLo = -1.0f, lastXHi = -1.0f;
         float corrSmoothed = 1.0f;
-        juce::SmoothedValue<float> wLoS, wMidS, wHiS, gainS;
+        juce::SmoothedValue<float> wLoS, wMidS, wHiS, gainS, balanceS;
+        juce::SmoothedValue<float> invLS, invRS, swapS;
 
-        std::atomic<float>* wLoParam  = nullptr;
-        std::atomic<float>* wMidParam = nullptr;
-        std::atomic<float>* wHiParam  = nullptr;
-        std::atomic<float>* xLoParam  = nullptr;
-        std::atomic<float>* xHiParam  = nullptr;
-        std::atomic<float>* gainParam = nullptr;
-        std::atomic<float>* monoParam = nullptr;
+        std::atomic<float>* wLoParam     = nullptr;
+        std::atomic<float>* wMidParam    = nullptr;
+        std::atomic<float>* wHiParam     = nullptr;
+        std::atomic<float>* xLoParam     = nullptr;
+        std::atomic<float>* xHiParam     = nullptr;
+        std::atomic<float>* gainParam    = nullptr;
+        std::atomic<float>* monoParam    = nullptr;
+        std::atomic<float>* balanceParam = nullptr;
+        std::atomic<float>* invertLParam = nullptr;
+        std::atomic<float>* invertRParam = nullptr;
+        std::atomic<float>* swapLRParam  = nullptr;
     };
 }

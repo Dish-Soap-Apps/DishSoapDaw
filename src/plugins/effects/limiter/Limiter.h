@@ -40,8 +40,11 @@ namespace dishsoap
         int   hopSize = 64, hopCounter = 0;
         float hopIn = 0.0f, hopOut = 0.0f, hopGain = 1.0f;
 
-        std::atomic<float>* gainParam    = nullptr;
-        std::atomic<float>* ceilingParam = nullptr;
-        std::atomic<float>* releaseParam = nullptr;
+        std::atomic<float>* gainParam     = nullptr;
+        std::atomic<float>* ceilingParam  = nullptr;
+        std::atomic<float>* releaseParam  = nullptr;
+        std::atomic<float>* clipParam     = nullptr;
+        std::atomic<float>* autoRelParam  = nullptr;
+        std::atomic<float>* truePeakParam = nullptr;
     };
 }

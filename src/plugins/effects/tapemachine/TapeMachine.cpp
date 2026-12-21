@@ -160,6 +160,7 @@ namespace dishsoap
         dropoutLength = spliceLength = 1;
         dropoutEventDepth = 0.0f;
         splicePolarity = 1.0f;
+        for (auto& sat : tapeSaturation) sat.reset();
 
         resetSmoother (inputSmooth, juce::Decibels::decibelsToGain (inputParam->load()), 0.02);
         resetSmoother (driveSmooth, driveParam->load(), 0.025);
@@ -352,7 +353,8 @@ namespace dishsoap
                 const float hysteresis = magneticMemory[(size_t) channel]
                     * memoryScales[(size_t) type] * (0.35f + drive);
                 const float zero = std::tanh (gain * biasOffset);
-                float recorded = (std::tanh (gain * (driven + biasOffset) + hysteresis) - zero)
+                const float satIn = driven + biasOffset + hysteresis / gain;
+                float recorded = (tapeSaturation[(size_t) channel].process (satIn, gain) - zero)
                     / (0.82f + 0.18f * gain);
                 recorded *= compressionGain * (1.0f + drive * 0.16f);
                 recorded += headBumpFilter[(size_t) channel].process (recorded)

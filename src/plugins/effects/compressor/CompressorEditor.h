@@ -28,9 +28,34 @@ namespace dishsoap
             addKnob ("scfreq",    "Ignore below", " Hz",
                      "The compressor ignores sound below this when deciding how much to turn down, "
                      "so bass does not pump everything else. 20 Hz is off.");
+            addKnob ("mix",       "Mix",       "%",
+                     "Parallel compression blend (100% = fully compressed, lower values blend in phase-locked dry signal).");
+            pui::showAsPercent (*knobs.at ("mix").slider);
+
+            modeBox.addItemList ({ "Clean VCA", "Opto", "FET", "Bus Glue" }, 1);
+            modeBox.setTooltip ("Compressor topology & saturation character.");
+            addAndMakeVisible (modeBox);
+            modeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, "mode", modeBox);
+
+            auto styleToggle = [this] (juce::TextButton& b, const char* text, const char* tip)
+            {
+                b.setButtonText (text);
+                b.setClickingTogglesState (true);
+                b.setColour (juce::TextButton::buttonColourId, pui::panelHi);
+                b.setColour (juce::TextButton::buttonOnColourId, pui::accent);
+                b.setColour (juce::TextButton::textColourOffId, pui::dim);
+                b.setColour (juce::TextButton::textColourOnId, pui::bg0);
+                b.setTooltip (tip);
+                addAndMakeVisible (b);
+            };
+            styleToggle (rmsBtn, "RMS", "Switch detector between Peak (snappy) and RMS (smooth loudness)");
+            rmsAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "detector", rmsBtn);
+            styleToggle (autoRelBtn, "AUTO", "Program-dependent dual-stage auto-release (reduces pumping)");
+            autoRelAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "auto_rel", autoRelBtn);
             // The window is sized from the knob grid (pui::knobgrid), so every dial
-            // keeps its room however many controls the editor has.
-            setSize (24 + controlsWidth + 12 + 460 + 12 + sideWidth, 38 + 20 + 20 + 20 + pui::knobgrid::height (gridRows));
+            // and control keeps its minimum ergonomic size.
+            setSize (24 + controlsWidth + 12 + 460 + 12 + sideWidth,
+                     38 + 20 + 20 + 20 + pui::knobgrid::height (gridRows) + pui::knobgrid::control + 10);
             startTimerHz (30);
         }
 
@@ -86,12 +111,24 @@ namespace dishsoap
             side.removeFromTop (10);
             grCard = side;
 
-            // Knobs: three columns by three rows.
+            // Knobs: three columns by three rows (cells 0..7 = knobs), plus a full-size
+            // bottom control bar for Mode / RMS / Auto Release (height = knobgrid::control).
             auto kc = knobCard.reduced (10); kc.removeFromTop (20);
-            const juce::String order[7] = { "threshold", "ratio", "knee", "attack",
-                                            "release", "makeup", "scfreq" };
+            auto bar = kc.removeFromBottom (pui::knobgrid::control);
+            kc.removeFromBottom (8);
+            const int gap = 6;
+            const int modeW = (bar.getWidth() - 2 * gap) * 44 / 100;
+            const int btnW  = (bar.getWidth() - modeW - 2 * gap) / 2;
+            modeBox.setBounds (bar.removeFromLeft (modeW));
+            bar.removeFromLeft (gap);
+            rmsBtn.setBounds (bar.removeFromLeft (btnW));
+            bar.removeFromLeft (gap);
+            autoRelBtn.setBounds (bar);
+
+            const juce::String order[8] = { "threshold", "ratio", "knee", "attack",
+                                            "release", "makeup", "scfreq", "mix" };
             const int cw = kc.getWidth() / gridColumns, ch = kc.getHeight() / gridRows;
-            for (int i = 0; i < 7; ++i)
+            for (int i = 0; i < 8; ++i)
             {
                 juce::Rectangle<int> cell (kc.getX() + (i % gridColumns) * cw, kc.getY() + (i / gridColumns) * ch, cw, ch);
                 auto& k = knobs[order[i]];
@@ -344,6 +381,10 @@ namespace dishsoap
         juce::AudioProcessorValueTreeState& state;
         pui::ArcKnobLNF lnf;
         std::map<juce::String, Knob> knobs;
+        juce::ComboBox modeBox;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAttach;
+        juce::TextButton rmsBtn, autoRelBtn;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> rmsAttach, autoRelAttach;
         juce::Rectangle<int> knobCard, curveCard, scopeCard, grCard;
 
         // The knob grid, and the width of the card that holds it.

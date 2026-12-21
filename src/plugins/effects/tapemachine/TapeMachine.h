@@ -2,6 +2,7 @@
 
 #include "core/PluginBase.h"
 #include "dsp/Biquad.h"
+#include "dsp/AntialiasedNonlinearity.h"
 #include "dsp/SignalPresence.h"
 #include "dsp/DelayLine.h"
 
@@ -42,6 +43,7 @@ namespace dishsoap
         std::array<dsp::DelayLine, 2> wetDelay;
         std::array<dsp::DelayLine, 2> dryDelay;
         std::array<dsp::Biquad, 2> headBumpFilter;
+        std::array<dsp::AntialiasedTanh, 2> tapeSaturation;
         std::array<float, 2> magneticMemory {};
         std::array<float, 2> compressionEnvelope {};
         std::array<float, 2> bandwidthState {};

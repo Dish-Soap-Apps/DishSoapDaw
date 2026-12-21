@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AntialiasedNonlinearity.h"
 #include "DelayLine.h"
 #include <array>
 #include <cmath>
@@ -66,17 +67,25 @@ namespace dishsoap::dsp
             lookahead = std::max (1, (int) (lookaheadMs * 0.001f * (float) sampleRate));
             for (auto& l : lines) { l.prepare (lookahead + truePeakDelay + 4); l.reset(); }
             window = lookahead + 1;
+            slowGrAlpha = 1.0f - std::exp (-1.0f / std::max (1.0f, 0.35f * (float) sampleRate));
             required.assign ((size_t) window, 1.0f);
             held.assign ((size_t) window, 1.0f);
             minQueue.assign ((size_t) window, 0);
             reset();
         }
 
-        void setParams (float ceilingDb, float releaseMs) noexcept
+        void setParams (float ceilingDb, float releaseMs,
+                        bool autoRelease = false,
+                        bool truePeak = true,
+                        float softClipAmount = 0.0f) noexcept
         {
-            ceilingLin  = std::pow (10.0f, ceilingDb * 0.05f);
+            ceilingLin         = std::pow (10.0f, ceilingDb * 0.05f);
             const float relSamples = std::max (1.0f, releaseMs * 0.001f * (float) sampleRate);
-            releaseCoef = std::exp (-1.0f / relSamples);
+            releaseCoef        = std::exp (-1.0f / relSamples);
+            releaseSlowCoef    = std::exp (-1.0f / (relSamples * 4.0f));
+            autoReleaseEnabled = autoRelease;
+            truePeakEnabled    = truePeak;
+            softClip           = std::clamp (softClipAmount, 0.0f, 1.0f);
         }
 
         int getLatencySamples() const noexcept { return lookahead + truePeakDelay; }
@@ -97,6 +106,9 @@ namespace dishsoap::dsp
             position = 0;
             sinceRecompute = 0;
             gainReduction = 1.0f;
+            slowGr = 0.0f;
+            for (auto& sat : clipSat) sat.reset();
+            clipWasActive = false;
         }
 
         // In-place on one stereo frame.
@@ -105,8 +117,28 @@ namespace dishsoap::dsp
             if (window <= 1)
                 return;
 
-            // True-peak estimate for the sample `truePeakDelay` behind this one:
-            // its own level and the interpolated peak of the interval after it.
+            // Optional pre-limiter ADAA soft-clipper referenced to the ceiling so
+            // sharp 1-3 dB micro-transients can be transparently shaved before
+            // triggering brickwall lookahead gain reduction.
+            if (softClip > 1.0e-4f)
+            {
+                const float kneeScale = std::max (1.0e-4f, ceilingLin * 1.05f);
+                const float invScale  = 1.0f / kneeScale;
+                const float clipL = clipSat[0].process (left,  invScale, kneeScale);
+                const float clipR = clipSat[1].process (right, invScale, kneeScale);
+                left  += softClip * (clipL - left);
+                right += softClip * (clipR - right);
+                clipWasActive = true;
+            }
+            else if (clipWasActive)
+            {
+                for (auto& sat : clipSat) sat.reset();
+                clipWasActive = false;
+            }
+
+            // True-peak (or sample-peak) estimate for the sample `truePeakDelay`
+            // behind this one. Latency stays constant regardless of mode so PDC
+            // never glitches when toggling True Peak.
             history[0][(size_t) historyPos] = left;
             history[1][(size_t) historyPos] = right;
             historyPos = (historyPos + 1) & (historySize - 1);
@@ -119,16 +151,21 @@ namespace dishsoap::dsp
                     return h[(size_t) ((historyPos - 1 - truePeakDelay + offset) & (historySize - 1))];
                 };
                 samplePeak = std::max (samplePeak, std::abs (at (0)));
-                for (int phase = 0; phase < 3; ++phase)
+                if (truePeakEnabled)
                 {
-                    float v = 0.0f;
-                    for (int tap = 0; tap < tpTaps; ++tap)
-                        v += tpCoef[(size_t) phase][(size_t) tap] * at (tap - (tpTaps / 2 - 1));
-                    intervalPeak = std::max (intervalPeak, std::abs (v));
+                    for (int phase = 0; phase < 3; ++phase)
+                    {
+                        float v = 0.0f;
+                        for (int tap = 0; tap < tpTaps; ++tap)
+                            v += tpCoef[(size_t) phase][(size_t) tap] * at (tap - (tpTaps / 2 - 1));
+                        intervalPeak = std::max (intervalPeak, std::abs (v));
+                    }
                 }
             }
-            const float peak = std::max ({ samplePeak, intervalPeak, previousInterval });
-            previousInterval = intervalPeak;
+            const float peak = truePeakEnabled
+                ? std::max ({ samplePeak, intervalPeak, previousInterval })
+                : samplePeak;
+            previousInterval = truePeakEnabled ? intervalPeak : 0.0f;
             const float need = peak > ceilingLin ? ceilingLin / peak : 1.0f;
 
             // Sliding minimum of r over the last `window` samples: a monotonic
@@ -153,11 +190,21 @@ namespace dishsoap::dsp
             }
             const float target = (float) (heldSum / (double) window);
 
+            // Program-dependent dual-stage auto-release: fast release on isolated
+            // transients, smoothly lengthening up to 4x on sustained limiting.
+            slowGr += slowGrAlpha * ((1.0f - target) - slowGr);
+            float activeReleaseCoef = releaseCoef;
+            if (autoReleaseEnabled)
+            {
+                const float sustain = std::clamp (slowGr * 2.0f, 0.0f, 1.0f);
+                activeReleaseCoef = releaseCoef + sustain * (releaseSlowCoef - releaseCoef);
+            }
+
             // Attack is already shaped by the average; release rises slowly and
             // is never allowed above the target.
             gainReduction = target < gainReduction
                 ? target
-                : target + releaseCoef * (gainReduction - target);
+                : target + activeReleaseCoef * (gainReduction - target);
             gainReduction = std::min (gainReduction, target);
 
             position = (position + 1) % window;
@@ -195,6 +242,7 @@ namespace dishsoap::dsp
         float previousInterval = 0.0f;
 
         std::array<DelayLine, 2> lines;
+        std::array<AntialiasedTanh, 2> clipSat {};
         double sampleRate = 44100.0;
         int   lookahead = 1, window = 1;
         std::vector<float> required, held;   // ring buffers, `window` long
@@ -202,6 +250,11 @@ namespace dishsoap::dsp
         int queueHead = 0, queueSize = 0, position = 0, sinceRecompute = 0;
         double heldSum = 1.0;
         float ceilingLin = 1.0f, gainReduction = 1.0f;
-        float releaseCoef = 0.0f;
+        float releaseCoef = 0.0f, releaseSlowCoef = 0.0f;
+        float slowGr = 0.0f, slowGrAlpha = 0.0001f;
+        float softClip = 0.0f;
+        bool  autoReleaseEnabled = false;
+        bool  truePeakEnabled = true;
+        bool  clipWasActive = false;
     };
 }

@@ -20,13 +20,33 @@ namespace dishsoap
             addKnob ("gain", "Gain");
             addKnob ("ceiling", "Ceiling");
             addKnob ("release", "Release");
+            addKnob ("clip", "Soft Clip");
             // What each number is (after the attachments, which set their own text).
             pui::showUnit (*knobs.at ("gain").slider, " dB");
             pui::showUnit (*knobs.at ("ceiling").slider, " dB");
             pui::showUnit (*knobs.at ("release").slider, " ms");
+            pui::showAsPercent (*knobs.at ("clip").slider);
+            knobs.at ("clip").slider->setTooltip ("Pre-limiter ADAA soft clipper: shaves sharp micro-transients before brickwall limiting.");
+
+            auto styleToggle = [this] (juce::TextButton& b, const char* label, const char* tip)
+            {
+                b.setButtonText (label);
+                b.setClickingTogglesState (true);
+                b.setColour (juce::TextButton::buttonColourId, pui::panelHi);
+                b.setColour (juce::TextButton::buttonOnColourId, pui::accent);
+                b.setColour (juce::TextButton::textColourOffId, pui::dim);
+                b.setColour (juce::TextButton::textColourOnId, pui::bg0);
+                b.setTooltip (tip);
+                addAndMakeVisible (b);
+            };
+            styleToggle (autoRelBtn,  "AUTO", "Program-dependent dual-stage auto-release (reduces pumping on masters).");
+            styleToggle (truePeakBtn, "TP",   "4x true-peak inter-sample limiting (recommended for streaming & mastering).");
+            autoRelAttach  = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "auto_rel", autoRelBtn);
+            truePeakAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, "true_peak", truePeakBtn);
+
             // The window is sized from the knob grid (pui::knobgrid), so every dial
-            // keeps its room however many controls the editor has.
-            setSize (640, 36 + 20 + 20 + 20 + pui::knobgrid::height (3));
+            // and toggle button keeps its minimum ergonomic size.
+            setSize (680, 36 + 20 + 20 + 20 + pui::knobgrid::height (2) + pui::knobgrid::control + 14);
             startTimerHz (30);
         }
         ~LimiterEditor() override { stopTimer(); setLookAndFeel (nullptr); }
@@ -66,16 +86,25 @@ namespace dishsoap
         void resized() override
         {
             auto body = getLocalBounds(); body.removeFromTop (36); body.reduce (12, 10);
-            knobCard = body.removeFromLeft (150); body.removeFromLeft (12);
+            knobCard = body.removeFromLeft (204); body.removeFromLeft (12);
             grCard   = body.removeFromRight (84); body.removeFromRight (12);
             scopeCard = body;
 
             auto kc = knobCard.reduced (10); kc.removeFromTop (20);
-            const juce::String order[3] = { "gain", "ceiling", "release" };
-            const int ch = kc.getHeight() / 3;
-            for (int i = 0; i < 3; ++i)
+            auto toggleRow = kc.removeFromBottom (pui::knobgrid::control);
+            kc.removeFromBottom (8);
+            const int btnGap = 6;
+            const int btnW = (toggleRow.getWidth() - btnGap) / 2;
+            autoRelBtn.setBounds (toggleRow.removeFromLeft (btnW));
+            toggleRow.removeFromLeft (btnGap);
+            truePeakBtn.setBounds (toggleRow);
+
+            const juce::String order[4] = { "gain", "ceiling", "release", "clip" };
+            const int cw = kc.getWidth() / 2;
+            const int ch = kc.getHeight() / 2;
+            for (int i = 0; i < 4; ++i)
             {
-                auto cell = kc.removeFromTop (ch);
+                juce::Rectangle<int> cell (kc.getX() + (i % 2) * cw, kc.getY() + (i / 2) * ch, cw, ch);
                 auto& k = knobs[order[i]];
                 k.labelArea = cell.removeFromTop (14);
                 k.slider->setBounds (pui::knobgrid::knobArea (cell));
@@ -251,6 +280,8 @@ namespace dishsoap
         juce::AudioProcessorValueTreeState& state;
         pui::ArcKnobLNF lnf;
         std::map<juce::String, Knob> knobs;
+        juce::TextButton autoRelBtn, truePeakBtn;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoRelAttach, truePeakAttach;
         juce::Rectangle<int> knobCard, scopeCard, grCard;
 
         // Tooltips need a window of their own: the host's does not see this editor.

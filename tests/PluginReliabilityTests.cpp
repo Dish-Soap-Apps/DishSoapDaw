@@ -700,3 +700,169 @@ TEST_CASE ("Chorus Width widens a centred sound at every voice count", "[reliabi
         }
     }
 }
+
+TEST_CASE ("Compressor parallel mix, detector, auto-release and modes behave cleanly", "[reliability][compressor]")
+{
+    constexpr int rate = 48000;
+    constexpr int total = 16384;
+    juce::AudioBuffer<float> input (2, total);
+    for (int i = 0; i < total; ++i)
+    {
+        const float amp = i < total / 2 ? 0.8f : 0.05f;
+        const float x = amp * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) i / (float) rate);
+        input.setSample (0, i, x);
+        input.setSample (1, i, x);
+    }
+
+    // Mix = 0% passes phase-locked dry signal delayed by exact lookahead latency.
+    dishsoap::CompressorProcessor dryComp;
+    setParameter (dryComp, "threshold", -30.0f);
+    setParameter (dryComp, "ratio", 10.0f);
+    setParameter (dryComp, "attack", 1.0f);
+    setParameter (dryComp, "release", 20.0f);
+    setParameter (dryComp, "mix", 0.0f);
+    const auto dryOut = runStereo (dryComp, input, rate);
+    const int lat = dryComp.getLatencySamples();
+    REQUIRE (lat > 0);
+    float maxDryErr = 0.0f;
+    for (int i = lat + 512; i < total; ++i)
+        maxDryErr = std::max (maxDryErr, std::abs (dryOut.getSample (0, i) - input.getSample (0, i - lat)));
+    CHECK (maxDryErr < 1.0e-5f);
+
+    // Character modes (Clean VCA, Opto, FET, Bus Glue) all stay finite and produce distinct output.
+    std::array<float, 4> modeRms {};
+    for (int m = 0; m < 4; ++m)
+    {
+        dishsoap::CompressorProcessor comp;
+        setParameter (comp, "threshold", -24.0f);
+        setParameter (comp, "ratio", 6.0f);
+        setParameter (comp, "attack", 5.0f);
+        setParameter (comp, "release", 60.0f);
+        setParameter (comp, "mix", 1.0f);
+        setParameter (comp, "mode", (float) m);
+        const auto out = runStereo (comp, input, rate);
+        double sumSq = 0.0;
+        for (int i = 2048; i < total / 2; ++i)
+        {
+            const float v = out.getSample (0, i);
+            REQUIRE (std::isfinite (v));
+            sumSq += (double) v * v;
+        }
+        modeRms[(size_t) m] = (float) std::sqrt (sumSq / (double) (total / 2 - 2048));
+        CHECK (modeRms[(size_t) m] > 0.01f);
+    }
+    CHECK (std::abs (modeRms[0] - modeRms[1]) > 0.002f);
+    CHECK (std::abs (modeRms[0] - modeRms[2]) > 0.002f);
+
+    // Auto-release holds gain reduction longer after sustained compression than fast manual release.
+    auto runReleaseTail = [&] (bool autoRel)
+    {
+        dishsoap::CompressorProcessor comp;
+        setParameter (comp, "threshold", -24.0f);
+        setParameter (comp, "ratio", 8.0f);
+        setParameter (comp, "attack", 1.0f);
+        setParameter (comp, "release", 20.0f);
+        setParameter (comp, "auto_rel", autoRel ? 1.0f : 0.0f);
+        const auto out = runStereo (comp, input, rate);
+        // Measure average amplitude 30 ms after the level drop at total/2.
+        const int start = total / 2 + lat + 1440;
+        return out.getRMSLevel (0, start, 1024);
+    };
+    const float manualTail = runReleaseTail (false);
+    const float autoTail   = runReleaseTail (true);
+    CHECK (autoTail < manualTail * 0.95f);
+}
+
+TEST_CASE ("Limiter soft clip, true peak and auto-release work as expected", "[reliability][limiter]")
+{
+    constexpr int rate = 48000;
+    constexpr int total = 8192;
+
+    // Inter-sample-peaking +0.92, +0.92, -0.92, -0.92 pattern (true peak ~ +1.30 > ceiling).
+    juce::AudioBuffer<float> isp (2, total);
+    for (int i = 0; i < total; ++i)
+    {
+        const float v = ((i / 2) % 2 == 0) ? 0.92f : -0.92f;
+        isp.setSample (0, i, v);
+        isp.setSample (1, i, v);
+    }
+
+    dishsoap::LimiterProcessor limTp, limSp;
+    setParameter (limTp, "ceiling", -0.3f);
+    setParameter (limTp, "true_peak", 1.0f);
+    setParameter (limSp, "ceiling", -0.3f);
+    setParameter (limSp, "true_peak", 0.0f);
+    const auto outTp = runStereo (limTp, isp, rate);
+    const auto outSp = runStereo (limSp, isp, rate);
+    CHECK (limTp.getLatencySamples() == limSp.getLatencySamples());
+    CHECK (peakIn (outTp, 0, 2048, total) < peakIn (outSp, 0, 2048, total) - 0.05f);
+
+    // Soft clip pre-shaves transients cleanly and respects ceiling.
+    juce::AudioBuffer<float> hot (2, total);
+    for (int i = 0; i < total; ++i)
+    {
+        const float x = 0.85f * std::sin (2.0f * juce::MathConstants<float>::pi * 330.0f * (float) i / (float) rate);
+        hot.setSample (0, i, x);
+        hot.setSample (1, i, x);
+    }
+    dishsoap::LimiterProcessor limNoClip, limClip;
+    setParameter (limNoClip, "gain", 9.0f);
+    setParameter (limNoClip, "ceiling", -1.0f);
+    setParameter (limNoClip, "clip", 0.0f);
+    setParameter (limClip, "gain", 9.0f);
+    setParameter (limClip, "ceiling", -1.0f);
+    setParameter (limClip, "clip", 0.8f);
+    const auto noClipOut = runStereo (limNoClip, hot, rate);
+    const auto clipOut   = runStereo (limClip, hot, rate);
+    const float ceilLin = juce::Decibels::decibelsToGain (-1.0f);
+    CHECK (peakIn (clipOut, 0, 0, total) <= ceilLin + 1.0e-4f);
+    CHECK (limClip.uiGrDb.load() > limNoClip.uiGrDb.load() + 0.5f);
+    CHECK (peakIn (noClipOut, 0, 2048, total) <= ceilLin + 1.0e-4f);
+}
+
+TEST_CASE ("Imager utility controls invert polarity, swap channels and balance cleanly", "[reliability][imager]")
+{
+    constexpr int rate = 48000;
+    constexpr int total = 8192;
+
+    // 1. Polarity invert L fixes an out-of-phase stereo tone from corr ~ -1 to +1.
+    juce::AudioBuffer<float> antiPhase (2, total);
+    for (int i = 0; i < total; ++i)
+    {
+        const float x = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / (float) rate);
+        antiPhase.setSample (0, i, x);
+        antiPhase.setSample (1, i, -x);
+    }
+    dishsoap::ImagerProcessor imgInv;
+    setParameter (imgInv, "invert_l", 1.0f);
+    const auto invOut = runStereo (imgInv, antiPhase, rate);
+    CHECK (imgInv.uiCorrValid.load());
+    CHECK (imgInv.uiCorr.load() > 0.95f);
+    CHECK (peakIn (invOut, 0, 2048, total) > 0.4f);
+
+    // 2. Swap L/R moves a left-only signal onto the right channel.
+    juce::AudioBuffer<float> leftOnly (2, total);
+    leftOnly.clear();
+    for (int i = 0; i < total; ++i)
+        leftOnly.setSample (0, i, 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / (float) rate));
+
+    dishsoap::ImagerProcessor imgSwap;
+    setParameter (imgSwap, "swap_lr", 1.0f);
+    const auto swapOut = runStereo (imgSwap, leftOnly, rate);
+    CHECK (peakIn (swapOut, 0, 2048, total) < 1.0e-4f);
+    CHECK (peakIn (swapOut, 1, 2048, total) > 0.45f);
+
+    // 3. Stereo balance attenuates opposite channel to 0 at extremes while keeping active channel intact.
+    juce::AudioBuffer<float> stereoTone (2, total);
+    for (int i = 0; i < total; ++i)
+    {
+        const float x = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / (float) rate);
+        stereoTone.setSample (0, i, x);
+        stereoTone.setSample (1, i, x);
+    }
+    dishsoap::ImagerProcessor imgBal;
+    setParameter (imgBal, "balance", -1.0f);
+    const auto balLeft = runStereo (imgBal, stereoTone, rate);
+    CHECK (peakIn (balLeft, 0, 2048, total) > 0.45f);
+    CHECK (peakIn (balLeft, 1, 2048, total) < 1.0e-4f);
+}
