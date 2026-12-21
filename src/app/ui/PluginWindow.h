@@ -138,10 +138,21 @@ namespace dishsoap
             titleBar.midiButton.onClick = [this] { showMidiMappingMenu (titleBar.midiButton); };
             titleBar.midiButton.setVisible (midiLearn);
             // Popped out, the window manager draws the title bar and ours is
-            // hidden, so MIDI learn gets a button beside the preset bar.
+            // hidden, so MIDI learn, isolated NATIVE UI, and Dock controls
+            // stay reachable beside the preset bar (or in a top action row).
             addChildComponent (detachedMidiButton);
             detachedMidiButton.setTooltip ("Learn a MIDI controller for a plugin parameter");
             detachedMidiButton.onClick = [this] { showMidiMappingMenu (detachedMidiButton); };
+            addChildComponent (detachedNativeButton);
+            detachedNativeButton.setTooltip (
+                "Open this plugin's custom editor in its crash-isolated worker process");
+            detachedNativeButton.onClick = [this]
+            {
+                if (onOpenRemoteEditor) onOpenRemoteEditor();
+            };
+            addChildComponent (detachedRedockButton);
+            detachedRedockButton.setTooltip ("Re-dock this plugin window inside the app");
+            detachedRedockButton.onClick = [this] { toggleDetach(); };
             titleBar.nativeButton.setVisible (isolatedSafeEditor
                                                && remoteNativeEditorAvailable);
             titleBar.nativeButton.onClick = [this]
@@ -251,13 +262,25 @@ namespace dishsoap
             auto r = getLocalBounds();
             if (titleBar.isVisible())                 // hidden when detached (OS draws the title bar)
                 titleBar.setBounds (r.removeFromTop (kTitleH));
-            detachedMidiButton.setVisible (midiLearn && ! titleBar.isVisible());
-            if (presetBar != nullptr)
+            const bool detached = ! titleBar.isVisible();
+            detachedMidiButton.setVisible (midiLearn && detached);
+            detachedNativeButton.setVisible (isolatedSafeEditor && supportsRemoteNativeEditor && detached);
+            detachedRedockButton.setVisible (onRedock != nullptr && detached);
+            const bool hasDetachedActions = detachedMidiButton.isVisible()
+                                         || detachedNativeButton.isVisible()
+                                         || detachedRedockButton.isVisible();
+            if (presetBar != nullptr || hasDetachedActions)
             {
                 auto presetRow = r.removeFromTop (kPresetH);
+                const int padY = (kPresetH - theme::metrics::control) / 2;
+                if (detachedRedockButton.isVisible())
+                    detachedRedockButton.setBounds (presetRow.removeFromRight (56).reduced (2, padY));
                 if (detachedMidiButton.isVisible())
-                    detachedMidiButton.setBounds (presetRow.removeFromRight (60).reduced (2, (kPresetH - theme::metrics::control) / 2));
-                presetBar->setBounds (presetRow);
+                    detachedMidiButton.setBounds (presetRow.removeFromRight (60).reduced (2, padY));
+                if (detachedNativeButton.isVisible())
+                    detachedNativeButton.setBounds (presetRow.removeFromRight (92).reduced (2, padY));
+                if (presetBar != nullptr)
+                    presetBar->setBounds (presetRow);
             }
             if (! deviceChips.isEmpty())
             {
@@ -439,7 +462,11 @@ namespace dishsoap
 
         int chromeHeight() const noexcept
         {
-            return (presetBar != nullptr ? kPresetH : 0) + (titleBar.isVisible() ? kTitleH : 0)
+            const bool detached = ! titleBar.isVisible();
+            const bool hasActionRow = presetBar != nullptr
+                || (detached && (midiLearn || (isolatedSafeEditor && supportsRemoteNativeEditor)
+                                 || onRedock != nullptr));
+            return (hasActionRow ? kPresetH : 0) + (titleBar.isVisible() ? kTitleH : 0)
                  + (deviceChips.isEmpty() ? 0 : kChipsH)
                  + (genericEditor ? 28 : 0);
         }
@@ -548,6 +575,8 @@ namespace dishsoap
         std::unique_ptr<PresetBar> presetBar;   // hosted plug-ins only
         bool midiLearn = true;                  // hosted plug-ins only
         juce::TextButton detachedMidiButton { "MIDI" };
+        juce::TextButton detachedNativeButton { "NATIVE UI" };
+        juce::TextButton detachedRedockButton { "Dock" };
         juce::OwnedArray<ShellTextButton> deviceChips;
         juce::StringArray chipIds;
         std::unique_ptr<juce::AudioProcessorEditor> editor;

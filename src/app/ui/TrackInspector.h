@@ -271,6 +271,7 @@ namespace dishsoap
         std::function<void (juce::ValueTree, juce::String,
                             const juce::PluginDescription&, std::function<void()>)> onPluginPicked;
         std::function<void (juce::ValueTree, const juce::PluginDescription&)> onPluginDropped;
+        std::function<void (juce::ValueTree, juce::File)> onPresetDropped;
 
         void showPluginCatalogue (juce::String slot)
         {
@@ -432,6 +433,10 @@ namespace dishsoap
                 chain->onPluginDropped = [this] (const juce::PluginDescription& description)
                 {
                     if (onPluginDropped) onPluginDropped (track, description);
+                };
+                chain->onPresetDropped = [this] (juce::File presetFile)
+                {
+                    if (onPresetDropped) onPresetDropped (track, std::move (presetFile));
                 };
                 chain->refreshAvailability(); // callbacks now expose bus support on already-loaded effects
                 scroller.setViewedComponent (chain.get(), false);

@@ -237,6 +237,8 @@ namespace dishsoap::clip_audio_edit
             || file == s.file || ! std::isfinite (duration) || duration <= 0.0)
             return {};
         model.undo.beginNewTransaction (transactionName);
+        const auto oldSourceId = clip[ids::contentRef].toString();
+        auto oldSource = model.getSourceById (oldSourceId);
         const auto id = model.addAudioSource (file);
         clip.setProperty (ids::contentRef, id, &model.undo);
         model.setClipOffsetSeconds (clip, 0.0, &model.undo);
@@ -247,6 +249,8 @@ namespace dishsoap::clip_audio_edit
         for (const auto& type : { ids::VocalPitchEdits, ids::VocalNoteStructure })
             if (auto child = clip.getChildWithName (type); child.isValid())
                 clip.removeChild (child, &model.undo);
+        if (oldSource.isValid() && model.countSourceRefs (oldSourceId) == 0)
+            model.sources().removeChild (oldSource, &model.undo);
         return id;
     }
 }

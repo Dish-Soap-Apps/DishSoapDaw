@@ -528,14 +528,15 @@ namespace dishsoap
             menu.addItem (1, "(no plugins found - Rescan...)", false);
 
         menu.showMenuAsync (PopupMenu::Options(),
-            [this, slot] (int result)
+            [safe = Component::SafePointer<PluginChainPanel> (this), slot, order = menuOrder] (int result)
             {
+                if (safe == nullptr) return;
                 const int index = result - 1000;
-                if (index < 0 || index >= (int) menuOrder.size())
+                if (index < 0 || index >= (int) order.size())
                     return;
-                const auto& desc = menuOrder[(size_t) index];
-                model.undo.beginNewTransaction ("Add plugin");
-                model.addPlugin (track, PluginHost::descToXml (desc), desc.name, slot);
+                const auto& desc = order[(size_t) index];
+                safe->model.undo.beginNewTransaction ("Add plugin");
+                safe->model.addPlugin (safe->track, PluginHost::descToXml (desc), desc.name, slot);
             });
     }
 
@@ -698,10 +699,12 @@ namespace dishsoap
         menu.addItem (2, "Remove");
 
         menu.showMenuAsync (PopupMenu::Options(),
-            [this, node, files, pluginName, keySourceIds,
+            [safe = Component::SafePointer<PluginChainPanel> (this), node, files, pluginName, keySourceIds,
              mixerOutputBuses, mixerOutputNames] (int result) mutable
             {
-                auto* inst = getInstance ? getInstance (node[ids::id].toString()) : nullptr;
+                if (safe == nullptr) return;
+                const auto nodeId = node[ids::id].toString();
+                auto* inst = safe->getInstance ? safe->getInstance (nodeId) : nullptr;
 
                 if (result == 1 && inst != nullptr)
                 {
@@ -713,27 +716,29 @@ namespace dishsoap
                     applyAlertActionRole (*window, "Save", ActionRole::primary);
                     applyAlertActionRole (*window, "Cancel", ActionRole::quiet);
                     window->enterModalState (true,
-                        ModalCallbackFunction::create ([window, inst] (int r)
+                        ModalCallbackFunction::create ([safe, window, nodeId] (int r)
                         {
-                            if (r == 1)
-                                PresetManager::savePreset (*inst,
+                            if (r != 1 || safe == nullptr || ! safe->getInstance)
+                                return;
+                            if (auto* liveInst = safe->getInstance (nodeId))
+                                PresetManager::savePreset (*liveInst,
                                     window->getTextEditorContents ("name"));
                         }), false);
                 }
                 else if (result == 2)
                 {
-                    model.undo.beginNewTransaction ("Remove plugin");
-                    model.removePlugin (node);
+                    safe->model.undo.beginNewTransaction ("Remove plugin");
+                    safe->model.removePlugin (node);
                 }
                 else if (result == 3)
                 {
-                    if (onRetryMissing)
-                        onRetryMissing (node[ids::id].toString());
-                    refreshAvailability();
+                    if (safe->onRetryMissing)
+                        safe->onRetryMissing (nodeId);
+                    safe->refreshAvailability();
                 }
                 else if (result == 4)
                 {
-                    if (onManagePlugins) onManagePlugins();
+                    if (safe->onManagePlugins) safe->onManagePlugins();
                 }
                 else if (result >= 100 && result < 200 && inst != nullptr)
                 {
@@ -741,15 +746,15 @@ namespace dishsoap
                 }
                 else if (result == 4000)
                 {
-                    model.undo.beginNewTransaction ("Clear plugin sidechain");
-                    model.setPluginSidechain (node, {});
+                    safe->model.undo.beginNewTransaction ("Clear plugin sidechain");
+                    safe->model.setPluginSidechain (node, {});
                 }
                 else if (result >= 4001
                          && result < 4001 + (int) keySourceIds.size())
                 {
-                    model.undo.beginNewTransaction ("Set plugin sidechain");
-                    model.setPluginSidechain (node,
-                                              keySourceIds[(size_t) (result - 4001)]);
+                    safe->model.undo.beginNewTransaction ("Set plugin sidechain");
+                    safe->model.setPluginSidechain (node,
+                                                    keySourceIds[(size_t) (result - 4001)]);
                 }
                 else if (result >= 5001 && result <= 5015)
                 {
@@ -759,8 +764,8 @@ namespace dishsoap
                     if (it != mixerOutputBuses.end())
                     {
                         const auto index = (size_t) std::distance (mixerOutputBuses.begin(), it);
-                        model.undo.beginNewTransaction ("Add plugin output");
-                        model.addPluginOutputTrack (node, bus, mixerOutputNames[index]);
+                        safe->model.undo.beginNewTransaction ("Add plugin output");
+                        safe->model.addPluginOutputTrack (node, bus, mixerOutputNames[index]);
                     }
                 }
                 else if (result >= 3000 && inst != nullptr)
@@ -770,14 +775,13 @@ namespace dishsoap
                 else if (result >= 200 && inst != nullptr)
                 {
                     // Create (or reveal) an automation lane for this parameter.
-                    if (onAutomateParameter)
-                        onAutomateParameter (node[ids::id].toString(), result - 200);
+                    if (safe->onAutomateParameter)
+                        safe->onAutomateParameter (nodeId, result - 200);
                     else
                     {
-                        model.undo.beginNewTransaction ("Automate parameter");
-                        model.getOrCreateLane (track,
-                            ProjectModel::pluginParameterLaneId (node[ids::id].toString(),
-                                                                result - 200));
+                        safe->model.undo.beginNewTransaction ("Automate parameter");
+                        safe->model.getOrCreateLane (safe->track,
+                            ProjectModel::pluginParameterLaneId (nodeId, result - 200));
                     }
                 }
             });

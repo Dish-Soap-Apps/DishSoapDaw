@@ -68,6 +68,13 @@ TEST_CASE ("The Dumpster's toolbar acts on the selected cell with full-size butt
         CHECK_FALSE (newClip->isEnabled());
         CHECK_FALSE (edit->isEnabled());
         CHECK_FALSE (more->isEnabled());
+
+        // Selecting the rightmost column, deleting that track, and pressing
+        // Return must clamp the selection rather than indexing out of bounds.
+        CHECK (panel.keyPressed (juce::KeyPress (juce::KeyPress::rightKey)));
+        CHECK (panel.keyPressed (juce::KeyPress (juce::KeyPress::rightKey)));
+        model.removeTrack (midi);
+        CHECK (panel.keyPressed (juce::KeyPress (juce::KeyPress::returnKey)));
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
 }
@@ -203,4 +210,23 @@ TEST_CASE ("Prompts grow their text fields and menus to full size", "[shell-surf
         CHECK (prompt.getBounds() == after);
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+TEST_CASE ("LauncherPanel cellForScreen rejects negative and out-of-viewport coordinates",
+           "[shell-surfaces][launcher]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+    dishsoap::ProjectModel model;
+    dishsoap::LauncherPanel panel (model);
+    panel.setBounds (0, 0, 480, 320);
+
+    juce::String trackId;
+    int scene = -1;
+    // Points outside or left/above the launcher grid must never map to cell (0, 0).
+    CHECK_FALSE (panel.cellForScreen (panel.localPointToGlobal (juce::Point<int> (-10, 10)),
+                                      "audio", trackId, scene));
+    CHECK_FALSE (panel.cellForScreen (panel.localPointToGlobal (juce::Point<int> (10, -10)),
+                                      "audio", trackId, scene));
+    CHECK_FALSE (panel.cellForScreen (panel.localPointToGlobal (juce::Point<int> (500, 10)),
+                                      "audio", trackId, scene));
 }

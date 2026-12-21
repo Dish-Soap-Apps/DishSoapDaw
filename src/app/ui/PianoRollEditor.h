@@ -458,12 +458,14 @@ namespace dishsoap
         bool folded() const { return foldOn && ! foldPitches.empty(); }
         void rebuildFoldPitches();
         // Rows scrolled off the top: reuses topNote as the scroll position, so
-        // the wheel and scrollbar keep working in fold mode.
+        // the wheel and scrollbar keep working in fold mode. Clamp against the
+        // number of folded pitches so high-register clips (> C6) never scroll
+        // completely above the viewport into blank space.
         int foldOffset() const
         {
             int n = 0;
             for (int p : foldPitches) { if (p > topNote) ++n; else break; }
-            return n;
+            return juce::jmin (n, juce::jmax (0, (int) foldPitches.size() - visibleNoteRows()));
         }
 
         bool   loopOn = false;
@@ -504,6 +506,7 @@ namespace dishsoap
         juce::ValueTree dragCcPoint;          // the point being moved
         juce::Point<float> dragAnchor;
         juce::Point<float> lastLanePos;       // previous mouse point of a velocity-lane sweep
+        bool velLaneSwept = false;            // true once a velocity-lane drag sweeps horizontally
         juce::Point<float> velocityTipPos;    // where the velocity read-out follows the pointer
         float lastLaneVelocity = -1.0f;       // the value the lane sweep set last
         double dragOrigStart = 0, dragOrigLen = 0;

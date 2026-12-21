@@ -1125,12 +1125,20 @@ namespace dishsoap
     }
 
     std::optional<juce::Point<double>>
-        VocalPitchEditorComponent::editorPoint (juce::Point<float> point) const
+        VocalPitchEditorComponent::editorPoint (juce::Point<float> point, bool clampToCanvas) const
     {
         const auto* current = frame();
-        if (current == nullptr || canvas.isEmpty()
-            || ! canvas.toFloat().contains (point))
+        if (current == nullptr || canvas.isEmpty())
             return std::nullopt;
+        if (clampToCanvas)
+        {
+            point.x = juce::jlimit ((float) canvas.getX(), (float) canvas.getRight(), point.x);
+            point.y = juce::jlimit ((float) canvas.getY(), (float) canvas.getBottom(), point.y);
+        }
+        else if (! canvas.toFloat().contains (point))
+        {
+            return std::nullopt;
+        }
         const auto& viewport = current->scene.viewport;
         return juce::Point<double> {
             ((double) point.x - canvas.getX()) * viewport.widthPixels
@@ -1167,7 +1175,7 @@ namespace dishsoap
     void VocalPitchEditorComponent::mouseDrag (const juce::MouseEvent& event)
     {
         if (! ensureAttached()) return;
-        const auto point = editorPoint (event.position);
+        const auto point = editorPoint (event.position, true);
         const auto* current = frame();
         if (! point.has_value() || current == nullptr || ! pointerGesture.active()) return;
         auto update = pointerGesture.update (
@@ -1198,7 +1206,7 @@ namespace dishsoap
     {
         if (! ensureAttached()) return;
         if (! pointerGesture.active()) return;
-        const auto point = editorPoint (event.position);
+        const auto point = editorPoint (event.position, true);
         const auto* current = frame();
         if (! point.has_value() || current == nullptr)
         {

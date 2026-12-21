@@ -1084,10 +1084,10 @@ namespace dishsoap
         // otherwise). Called inside the per-track render loop.
         void renderLauncherTrack (int t, const LauncherState* ls, const EngineState*,
                                   juce::AudioBuffer<float>& view, int numSamples,
-                                  juce::int64 basePos, bool hasInstrument,
-                                  juce::MidiBuffer& midi);
+                                  juce::int64 basePos, bool useBuiltinSynth,
+                                  bool feedMidiBuffer, juce::MidiBuffer& midi);
 
-        const LoadedSample* lastPreviewSample = nullptr;   // audio thread only
+        const PreviewState* lastPreviewState = nullptr;    // audio thread only
         double previewPosition = 0.0;                      // source samples
 
         std::atomic<bool>   playing         { false };
@@ -1242,6 +1242,7 @@ namespace dishsoap
         std::vector<juce::AudioBuffer<float>> preFaderBuffers;
         std::vector<juce::AudioBuffer<float>> exportPreFaderBuffers; // raw, before PDC/manual delay
         std::vector<juce::AudioBuffer<float>> postFaderBuffers;
+        std::vector<juce::AudioBuffer<float>> sidechainBuffers; // post-fader, before PDC delay
         std::vector<juce::AudioBuffer<float>> pluginAuxBuffers;
         std::atomic<int> exportTrackTap { -1 };
         std::atomic<int> publishedMasterOutputLatency { 0 };
@@ -1274,6 +1275,7 @@ namespace dishsoap
         // exactly these notes; relying on a channel-1 all-notes-off left notes
         // hanging in instruments that ignore it and on every other channel.
         std::array<HeldNoteTracker, maxTracks> instrumentHeld;
+        std::array<HeldNoteTracker, maxTracks> audioFxHeld;
         std::array<std::uintptr_t, maxTracks> instrumentChainSignature {};
 
         std::array<TrackRenderScratch, maxRenderWorkers + 1> renderScratch;
@@ -1313,6 +1315,7 @@ namespace dishsoap
         std::array<int, maxTracks> pdcValidSamples {};
         std::array<int, maxTracks> publishedTimingDelays {};
         std::array<juce::int64, maxTracks> publishedTimingIdentities {};
+        std::array<juce::int64, maxTracks> audioTrackIdentities {}; // audio thread only
         int publishedTimingTrackCount = -1;     // message-thread snapshot bookkeeping
         std::atomic<bool> timingDelayResetRequested { true };
         void applyPdcDelay (int trackIndex, juce::AudioBuffer<float>&,
@@ -1357,6 +1360,8 @@ namespace dishsoap
         // overlapping) the soonest-to-expire slot is STOLEN: its off is emitted
         // into midiScratch right now (at `atSample`) and the slot reused —
         // slightly early release beats a stuck voice. Audio thread only.
+        void releasePendingNoteIfActive (int trackIndex, int note, int channel,
+                                         int atSample, juce::MidiBuffer& midi) noexcept;
         void schedulePendingOff (int trackIndex, int note, int channel,
                                  juce::int64 samplesLeft, int atSample,
                                  juce::MidiBuffer& midi) noexcept;

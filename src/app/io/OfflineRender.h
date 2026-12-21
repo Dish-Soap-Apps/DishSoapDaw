@@ -73,13 +73,14 @@ namespace dishsoap
             *tailReachedLimit = false;
         const juce::int64 content = juce::jmax<juce::int64> (1, (juce::int64) (lengthSeconds * sampleRate));
         // The master output trails the timeline by the project's latency
-        // compensation plus the master inserts' latency. Render that much
-        // further and drop it from the front, so the file starts on the
-        // timeline and Tail = None still ends where the content ends. A direct
-        // track tap (stems / freeze) bypasses that padding; its own latency is
-        // reported separately (getLastExportTrackTapLatencySamples).
+        // compensation plus the master inserts' latency; a direct track tap
+        // (bus/return stem, freeze, bounce-in-place) trails by its own tap
+        // latency (upstream PDC + insert latency). Render that much further and
+        // drop it from the front so every mix and stem starts sample-aligned on
+        // the timeline and Tail = None ends where the content ends.
         const juce::int64 latency = engine.hasExportTrackTap()
-            ? 0 : (juce::int64) engine.getMasterOutputLatencySamples();
+            ? (juce::int64) juce::jmax (0, engine.getLastExportTrackTapLatencySamples())
+            : (juce::int64) juce::jmax (0, engine.getMasterOutputLatencySamples());
         const juce::int64 total = content + latency;
         const juce::int64 tailCap =
             tail == TailMode::autoDetect ? (juce::int64) (30.0 * sampleRate)
@@ -504,13 +505,13 @@ namespace dishsoap
     // FLAC: lossless, ~half the size of WAV. 24-bit by default.
     inline bool writeFlac (const juce::AudioBuffer<float>& buffer, double sampleRate,
                            const juce::File& file, int bitDepth = 24,
-                           const DeliveryMetadata& metadata = {})
+                           const DeliveryMetadata& metadata = {}, int dither = 1)
     {
         juce::FlacAudioFormat flac;
         // Commit the encoded audio and metadata together; a tag failure must
         // not replace an earlier master with a partially completed delivery.
         juce::TemporaryFile temporary (file);
-        if (! writeWith (flac, buffer, sampleRate, temporary.getFile(), bitDepth)
+        if (! writeWith (flac, buffer, sampleRate, temporary.getFile(), bitDepth, dither)
             || ! addFlacMetadata (temporary.getFile(), metadata))
             return false;
         return temporary.overwriteTargetFileWithTemporary();

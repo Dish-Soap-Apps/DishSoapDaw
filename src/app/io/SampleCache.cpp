@@ -3,6 +3,7 @@
 #include <juce_events/juce_events.h>   // JUCE_ASSERT_MESSAGE_THREAD
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -65,13 +66,10 @@ namespace dishsoap
                 return 0.0f;
 
             const auto pageIndex = position / pageSamples;
-            const auto* page = acquirePage (pageIndex);
-            if (page != nullptr)
+            if (auto guard = acquirePage (pageIndex))
             {
-                const float value = page->samples.getSample (
+                return guard.page->samples.getSample (
                     channel, (int) (position - pageIndex * pageSamples));
-                releasePage();
-                return value;
             }
 
             if (! cacheMissed.exchange (true, std::memory_order_relaxed))
@@ -119,12 +117,11 @@ namespace dishsoap
                     numSamples - written,
                     (int) juce::jmin<juce::int64> (
                         pageSamples - offset, lengthSamples - position));
-                if (const auto* page = acquirePage (pageIndex))
+                if (auto guard = acquirePage (pageIndex))
                 {
                     juce::FloatVectorOperations::copy (
                         destination + written,
-                        page->samples.getReadPointer (channel, offset), count);
-                    releasePage();
+                        guard.page->samples.getReadPointer (channel, offset), count);
                 }
                 else
                 {
@@ -295,7 +292,34 @@ namespace dishsoap
 
         static constexpr unsigned requestCapacity = 256;
         static constexpr unsigned urgentCapacity = 8;
+        static constexpr int maxHazardSlots = 32;
         static constexpr juce::uint32 protectionDecayMs = 10000;
+
+        struct PageGuard
+        {
+            const StreamedAudioFile* owner = nullptr;
+            const Page* page = nullptr;
+            int hazardSlot = -1;
+
+            PageGuard() = default;
+            PageGuard (const StreamedAudioFile* o, const Page* p, int slot) noexcept
+                : owner (o), page (p), hazardSlot (slot) {}
+            PageGuard (const PageGuard&) = delete;
+            PageGuard& operator= (const PageGuard&) = delete;
+            PageGuard (PageGuard&& other) noexcept
+                : owner (other.owner), page (other.page), hazardSlot (other.hazardSlot)
+            {
+                other.owner = nullptr;
+                other.page = nullptr;
+                other.hazardSlot = -1;
+            }
+            ~PageGuard() noexcept
+            {
+                if (owner != nullptr && hazardSlot >= 0)
+                    owner->releaseHazardSlot (hazardSlot);
+            }
+            explicit operator bool() const noexcept { return page != nullptr; }
+        };
 
         void recordCacheMiss() noexcept
         {
@@ -310,8 +334,36 @@ namespace dishsoap
             return (int) (pageIndex % setCount);
         }
 
-        const Page* acquirePage (juce::int64 pageIndex) const noexcept
+        int claimHazardSlot() const noexcept
         {
+            auto mask = hazardMask.load (std::memory_order_relaxed);
+            while (mask != ~0u)
+            {
+                int bit = 0;
+                while (bit < maxHazardSlots && ((mask >> bit) & 1u) != 0u)
+                    ++bit;
+                if (bit >= maxHazardSlots)
+                    return -1;
+                const std::uint32_t next = mask | (1u << bit);
+                if (hazardMask.compare_exchange_weak (
+                        mask, next, std::memory_order_acquire, std::memory_order_relaxed))
+                    return bit;
+            }
+            return -1;
+        }
+
+        void releaseHazardSlot (int slotIndex) const noexcept
+        {
+            hazards[(size_t) slotIndex].store (nullptr, std::memory_order_seq_cst);
+            hazardMask.fetch_and (~(1u << slotIndex), std::memory_order_release);
+        }
+
+        PageGuard acquirePage (juce::int64 pageIndex) const noexcept
+        {
+            const int hazardSlot = claimHazardSlot();
+            if (hazardSlot < 0)
+                return {};
+
             const int first = setFor (pageIndex) * ways;
             for (int way = 0; way < ways; ++way)
             {
@@ -320,27 +372,21 @@ namespace dishsoap
                 do
                 {
                     page = slots[slot].load (std::memory_order_seq_cst);
-                    hazard.store (page, std::memory_order_seq_cst);
+                    hazards[(size_t) hazardSlot].store (page, std::memory_order_seq_cst);
                 }
                 while (page != slots[slot].load (std::memory_order_seq_cst));
 
                 if (page != nullptr && page->index == pageIndex)
-                    return page;
-                hazard.store (nullptr, std::memory_order_seq_cst);
+                    return PageGuard (this, page, hazardSlot);
+                hazards[(size_t) hazardSlot].store (nullptr, std::memory_order_seq_cst);
             }
-            return nullptr;
-        }
-
-        void releasePage() const noexcept
-        {
-            hazard.store (nullptr, std::memory_order_seq_cst);
+            releaseHazardSlot (hazardSlot);
+            return {};
         }
 
         bool pageIsLoadedRealtime (juce::int64 pageIndex) const noexcept
         {
-            const bool loaded = acquirePage (pageIndex) != nullptr;
-            releasePage();
-            return loaded;
+            return (bool) acquirePage (pageIndex);
         }
 
         bool pageIsLoadedByWorker (juce::int64 pageIndex) const noexcept
@@ -478,7 +524,12 @@ namespace dishsoap
             slots[(size_t) slot].store (
                 owners[(size_t) slot].get(), std::memory_order_seq_cst);
             if (old != nullptr)
+            {
+                auto evictedIndex = old->index;
+                wanted[(size_t) (evictedIndex % slotCount)].compare_exchange_strong (
+                    evictedIndex, -1, std::memory_order_acq_rel, std::memory_order_relaxed);
                 retired.push_back ({ std::move (old) });
+            }
             wanted[(size_t) (pageIndex % slotCount)].store (
                 pageIndex, std::memory_order_release);
             reclaimRetired();
@@ -486,10 +537,17 @@ namespace dishsoap
 
         void reclaimRetired()
         {
-            const auto* protectedPage = hazard.load (std::memory_order_seq_cst);
+            std::array<const Page*, maxHazardSlots> active {};
+            for (int i = 0; i < maxHazardSlots; ++i)
+                active[(size_t) i] = hazards[(size_t) i].load (std::memory_order_seq_cst);
+
             retired.erase (std::remove_if (retired.begin(), retired.end(),
-                [protectedPage] (const Retired& r)
-                { return r.page.get() != protectedPage; }),
+                [&active] (const Retired& r)
+                {
+                    const auto* ptr = r.page.get();
+                    return std::none_of (active.begin(), active.end(),
+                        [ptr] (const Page* p) { return p == ptr; });
+                }),
                 retired.end());
         }
 
@@ -532,7 +590,8 @@ namespace dishsoap
 
         std::unique_ptr<std::atomic<const Page*>[]> slots;
         std::vector<std::unique_ptr<Page>> owners;   // worker thread only
-        mutable std::atomic<const Page*> hazard { nullptr }; // audio reader hazard pointer
+        mutable std::array<std::atomic<const Page*>, maxHazardSlots> hazards {}; // per-reader hazard slots
+        mutable std::atomic<std::uint32_t> hazardMask { 0 };
         std::vector<int> nextVictim;   // worker thread only
         std::unique_ptr<std::atomic<juce::int64>[]> wanted;
         std::array<Request, requestCapacity> requests {};

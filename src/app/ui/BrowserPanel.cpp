@@ -239,6 +239,7 @@ namespace dishsoap
         if (const auto sig = folderSignature(); sig != lastSignature)
         {
             lastSignature = sig;
+            scannedFolder = File();   // force a fresh directory scan
             refreshRows();
         }
     }
@@ -1208,6 +1209,15 @@ namespace dishsoap
                 break;   // presets don't audition (drag them onto a plugin/track)
 
             case RowItem::Kind::file:
+                // When Auto is on, JUCE fires selectedRowsChanged() right before
+                // listBoxItemClicked() on the same click. Consume that paired
+                // click so Auto doesn't immediately stop the preview it just started.
+                if (row == autoAuditionedRow)
+                {
+                    autoAuditionedRow = -1;
+                    break;
+                }
+                autoAuditionedRow = -1;
                 // Click anywhere on the row (incl. the play/stop button) toggles
                 // the single preview voice; the glyph follows lastAuditionedRow.
                 if (row == lastAuditionedRow)
@@ -1283,6 +1293,7 @@ namespace dishsoap
         if (rows[(size_t) row].kind != RowItem::Kind::file || row == lastAuditionedRow)
             return;
         lastAuditionedRow = row;
+        autoAuditionedRow = row;
         if (onAudition) onAudition (rows[(size_t) row].file);
         list.repaint();
     }

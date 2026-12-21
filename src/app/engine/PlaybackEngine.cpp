@@ -281,6 +281,7 @@ namespace dishsoap
         preFaderBuffers.resize ((size_t) maxTracks);
         exportPreFaderBuffers.resize ((size_t) maxTracks);
         postFaderBuffers.resize ((size_t) maxTracks);
+        sidechainBuffers.resize ((size_t) maxTracks);
         pluginAuxBuffers.resize ((size_t) maxTracks);
         pluginBusScratch.setSize (maxPluginBusChannels, maxBlockSize, false, false, true);
         pluginBusScratch.clear();
@@ -294,6 +295,8 @@ namespace dishsoap
             b.setSize (2, maxBlockSize);
         for (auto& b : postFaderBuffers)
             b.setSize (2, maxBlockSize);
+        for (auto& b : sidechainBuffers)
+            b.setSize (2, maxBlockSize);
         for (auto& b : pluginAuxBuffers)
             b.setSize (maxPluginBusChannels, maxBlockSize);
         for (auto& scratch : renderScratch)
@@ -306,7 +309,10 @@ namespace dishsoap
         }
         for (auto& held : instrumentHeld)
             held.clear();
+        for (auto& held : audioFxHeld)
+            held.clear();
         instrumentChainSignature.fill (0);
+        audioTrackIdentities.fill (0);
 
         masterGain.reset (sampleRate, 0.03);
         masterGain.setCurrentAndTargetValue (
@@ -438,19 +444,28 @@ namespace dishsoap
             for (const auto& level : state->renderLevels)
                 hasParallelLevel = hasParallelLevel || level.size() > 1;
 
-            // A direct post-track bounce contains both the insert latency and
-            // this track's PDC padding. Remember it while the export tap is
-            // active so the host can trim that leading latency from the new
-            // clip without guessing. Keep the last value when the tap resets;
-            // StemExportJob restores the full snapshot before returning.
+            // A direct post-track bounce contains upstream + insert latency and
+            // this track's PDC padding. Use the graph's computed post-fader
+            // capture latency when present (so buses/returns include upstream
+            // feeders), falling back to local PDC + insert latency for direct
+            // pre-fader taps or hand-built test snapshots.
             const int tap = exportTrackTap.load (std::memory_order_relaxed);
             if (tap >= 0 && tap < (int) state->tracks.size())
             {
-                int latency = exportTrackTapPreFader.load (std::memory_order_relaxed)
-                                ? 0 : state->tracks[(size_t) tap].pdcDelaySamples;
-                for (const auto& slot : state->tracks[(size_t) tap].plugins)
-                    if (! slot.bypassed && slot.isValid())
-                        latency += slot.getLatencySamples();
+                const bool preFader = exportTrackTapPreFader.load (std::memory_order_relaxed);
+                const auto& tapTrack = state->tracks[(size_t) tap];
+                int latency = 0;
+                if (! preFader && tapTrack.captureLatencySamples > 0)
+                {
+                    latency = tapTrack.captureLatencySamples;
+                }
+                else
+                {
+                    latency = preFader ? 0 : tapTrack.pdcDelaySamples;
+                    for (const auto& slot : tapTrack.plugins)
+                        if (! slot.bypassed && slot.isValid())
+                            latency += slot.getLatencySamples();
+                }
                 exportTrackTapLatency.store (latency, std::memory_order_relaxed);
             }
         }
@@ -523,12 +538,21 @@ namespace dishsoap
             punchDone = false;
         wasRecordingRaw = recordingRaw;
 
+        // Honour a pending seek that has not yet been consumed by process()
+        // (captureInput runs immediately before process() in the audio callback),
+        // so auto-punch windows, loop boundary markers and recordStartSample
+        // align with the requested seek position rather than the stale pre-seek one.
+        const double pendingSeek = seekRequest.load (std::memory_order_acquire);
+        const juce::int64 effectivePlayheadSamples = pendingSeek >= 0.0
+            ? (juce::int64) std::llround (pendingSeek * sampleRate)
+            : playheadSamples;
+
         // Auto-punch: only capture while the playhead is inside the punch region,
         // and only on the first pass through it.
         bool inPunch = true;
         if (punchOn.load())
         {
-            const double t = (double) playheadSamples / sampleRate;
+            const double t = (double) effectivePlayheadSamples / sampleRate;
             inPunch = (t >= punchStartSec.load() && t < punchEndSec.load());
         }
 
@@ -550,7 +574,7 @@ namespace dishsoap
             && ! punchOn.load (std::memory_order_relaxed)
             && loopEndSec.load (std::memory_order_relaxed)
                    > loopStartSec.load (std::memory_order_relaxed)
-            && playheadSamples >= (juce::int64) juce::roundToInt (
+            && effectivePlayheadSamples >= (juce::int64) std::llround (
                    loopEndSec.load (std::memory_order_relaxed) * sampleRate))
         {
             const auto captured = recordCapturedSamples.load (std::memory_order_relaxed);
@@ -633,7 +657,7 @@ namespace dishsoap
         {
             // Latch the timeline position of the first recorded sample.
             if (rec && ! wasRecording)
-                recordStartSample.store (playheadSamples);
+                recordStartSample.store (effectivePlayheadSamples);
 
             int start1, size1, start2, size2;
             recordFifo.prepareToWrite (numSamples, start1, size1, start2, size2);
@@ -735,12 +759,14 @@ namespace dishsoap
         // Consume a pending seek exactly once. The new position is published
         // before the request clears, so a reader never sees the old one in
         // between; a request that arrives meanwhile is kept for the next block.
+        bool positionJumped = false;
         if (double t = seekRequest.load(); t >= 0.0)
         {
-            playheadSamples = (juce::int64) juce::roundToInt (t * sampleRate);
+            playheadSamples = (juce::int64) std::llround (t * sampleRate);
             playheadSeconds.store (t);
             seekRequest.compare_exchange_strong (t, -1.0);
             pdcValidSamples.fill (0);
+            positionJumped = true;
         }
 
         const auto* state = exchange.acquire();
@@ -766,19 +792,25 @@ namespace dishsoap
         // after an export or an agent's analysis. Hand the engine back silent.
         const bool offlineJustEnded = ! offline && previousBlockOffline;
         previousBlockOffline = offline;
+        if (offlinePassStarted)
+        {
+            for (auto& filters : inputHp)
+                for (auto& f : filters)
+                    f.reset();
+            inputHpHz.fill (0.0f);
+            for (auto& trackStates : modFollowerStates)
+                trackStates.fill (0.0f);
+        }
         // A transport/render start has no previous sample to glide from.
         // Start at the authored values, not ramps left by a previous project
         // or unity/centre defaults from prepare(). Mid-play edits still ramp.
         const bool initialiseMixSmoothers = (isPlaying && ! wasPlaying) || offlinePassStarted;
         if (offline)
             smootherOfflineSerial = offlineSerial;
-        // Where playback or a render starts, notes that began earlier and are
-        // still held there are started too (note chase), so a pad that began
-        // before the start point sounds as it does when played through.
-        const bool chaseHeldNotes = isPlaying && initialiseMixSmoothers;
         const int   numSamples  = buffer.getNumSamples();
         const int   numChannels = buffer.getNumChannels();
-        const bool fullInputMonitoring = monitorInput.load (std::memory_order_relaxed)
+        const bool fullInputMonitoring = ! offline
+                                      && monitorInput.load (std::memory_order_relaxed)
                                       && ! lowLatencyMonitoring.load (std::memory_order_relaxed);
 
         // ── Count-in / pre-roll ──────────────────────────────────────────────
@@ -798,12 +830,16 @@ namespace dishsoap
             countInPos  = playheadSamples - (juce::int64) countInLeft;
         }
         // While counting in: metronome only, transport frozen, nothing recorded
-        // (captureInput is gated by inCountIn). Block-granular.
-        if (inCountIn.load() && isPlaying)
+        // (captureInput is gated by inCountIn). Clamp the final block to
+        // countInLeft so countInPos never crosses playheadSamples and fires
+        // bar 1's downbeat click early.
+        if (! offline && inCountIn.load() && isPlaying)
         {
             auto& clickTarget = metronomeToCue.load (std::memory_order_relaxed)
                                     && cueOutput != nullptr ? *cueOutput : buffer;
-            renderMetronome (clickTarget, numSamples, countInPos, state, true);
+            const int clickSamples = juce::jmin (numSamples, juce::jmax (0, countInLeft));
+            if (clickSamples > 0)
+                renderMetronome (clickTarget, clickSamples, countInPos, state, true);
             // Keep the performer audible during pre-roll. The graph is parked
             // while the playhead is frozen, so this brief path is necessarily
             // direct even when processed monitoring is selected.
@@ -811,10 +847,13 @@ namespace dishsoap
                 for (int ch = 0; ch < numChannels; ++ch)
                     buffer.addFrom (ch, 0, monitorScratch, juce::jmin (ch, 1),
                                     0, numSamples);
-            countInPos  += numSamples;
-            countInLeft -= numSamples;
+            countInPos  += clickSamples;
+            countInLeft -= clickSamples;
             if (countInLeft <= 0)
+            {
                 inCountIn.store (false);
+                lastClickPulse = -1;
+            }
             playheadSeconds.store ((double) playheadSamples / sampleRate);   // pinned at the start
             captureRecordBlock = false;
             return;
@@ -825,8 +864,15 @@ namespace dishsoap
         {
             const double s0 = loopStartSec.load(), s1 = loopEndSec.load();
             if (s1 > s0 && playheadSamples >= (juce::int64) juce::roundToInt (s1 * sampleRate))
+            {
                 playheadSamples = (juce::int64) juce::roundToInt (s0 * sampleRate);
+                positionJumped = true;
+            }
         }
+
+        // Where playback, a render, a seek, or a loop wrap starts, notes that
+        // began earlier and are still held there are started too (note chase).
+        const bool chaseHeldNotes = isPlaying && (initialiseMixSmoothers || positionJumped);
 
         // Refresh the play-head for hosted plugins (tempo + position).
         {
@@ -894,6 +940,15 @@ namespace dishsoap
         }
 
         // The instrument plugin (if any) of an arbitrary track in the snapshot.
+        auto hasInstrumentSlotOf = [&] (int trackIdx) -> bool
+        {
+            if (state == nullptr || trackIdx < 0 || trackIdx >= (int) state->tracks.size())
+                return false;
+            for (const auto& slot : state->tracks[(size_t) trackIdx].plugins)
+                if (slot.stage == PluginStage::instrument && slot.isValid())
+                    return true;
+            return false;
+        };
         auto instrumentSlotOf = [&] (int trackIdx) -> const PluginSlot*
         {
             if (state == nullptr || trackIdx < 0 || trackIdx >= (int) state->tracks.size())
@@ -970,13 +1025,17 @@ namespace dishsoap
             liveBatchRoute[(size_t) i] = route;
         }
 
-        // Built-in synth events (routed track has no instrument plugin). Ons
-        // land on the target; strays offs land wherever their on went.
+        // Built-in synth events (routed MIDI track has no instrument plugin slot,
+        // bypassed or otherwise). Ons land on the target; strays offs land
+        // wherever their on went.
         for (int i = 0; i < liveBatchCount; ++i)
         {
             const auto& e = liveBatch[(size_t) i];
             const int   rt = liveBatchRoute[(size_t) i];
-            if (rt < 0 || rt >= maxTracks || instrumentOf (rt) != nullptr)
+            if (rt < 0 || rt >= maxTracks || hasInstrumentSlotOf (rt))
+                continue;
+            if (state != nullptr && (rt >= (int) state->tracks.size()
+                                     || ! state->tracks[(size_t) rt].isMidi))
                 continue;
             const auto msg = e.message();
             if (msg.isNoteOn())
@@ -995,6 +1054,8 @@ namespace dishsoap
         // otherwise leak into this render's first seconds.
         const bool panicNow = panicRequested.exchange (false);
         const bool cutSound = panicNow || offlinePassStarted || offlineJustEnded;
+        const bool flushPluginsOnCut = (wasPlaying && ! isPlaying) || cutSound;
+        const bool releaseHeldOnJump = positionJumped && isPlaying && ! flushPluginsOnCut;
         // Effects start each pass clean too: a reverb or delay tail, or a
         // compressor's gain, left by the last render or by playback would
         // otherwise sound in this one (silent stems were not silent, and each
@@ -1002,11 +1063,11 @@ namespace dishsoap
         // thread; nothing here runs on the device's.
         if (offlinePassStarted && state != nullptr)
             resetPluginStates (*state);
-        if ((wasPlaying && ! isPlaying) || cutSound)
+        if (flushPluginsOnCut)
         {
             for (auto& s : synths)
             {
-                if (offlinePassStarted || offlineJustEnded)
+                if (cutSound)
                     s.reset();
                 else
                     s.allNotesOff();
@@ -1015,45 +1076,14 @@ namespace dishsoap
                 for (auto& o : offs)
                     o.note = -1;
             liveNoteRoute.fill (-1);   // every held note was just cut
-
-            if (state != nullptr)
-                for (int trackIndex = 0; trackIndex < (int) state->tracks.size(); ++trackIndex)
-                    for (const auto& slot : state->tracks[(size_t) trackIndex].plugins)
-                        if ((slot.stage == PluginStage::instrument || slot.stage == PluginStage::midifx)
-                            && slot.isValid())
-                        {
-                            midiScratch.clear();
-                            if (slot.stage == PluginStage::instrument)
-                            {
-                                // End the exact notes this instrument was sent,
-                                // then lift pedals and send all-notes-off on
-                                // every channel for anything it holds itself.
-                                if (trackIndex < maxTracks)
-                                    instrumentHeld[(size_t) trackIndex].releaseAll (midiScratch, 0);
-                                for (int channel = 1; channel <= 16; ++channel)
-                                {
-                                    midiScratch.addEvent (juce::MidiMessage::controllerEvent (channel, 64, 0), 0);
-                                    midiScratch.addEvent (juce::MidiMessage::allNotesOff (channel), 0);
-                                    if (cutSound)
-                                        midiScratch.addEvent (juce::MidiMessage::allSoundOff (channel), 0);
-                                }
-                            }
-                            else
-                            {
-                                midiScratch.addEvent (juce::MidiMessage::allNotesOff (1), 0);
-                                if (cutSound)
-                                    midiScratch.addEvent (juce::MidiMessage::allSoundOff (1), 0);
-                            }
-                            const int channels = slot.outputRoutes.empty()
-                                ? 2 : juce::jlimit (2, maxPluginBusChannels,
-                                                   slot.pluginBufferChannels);
-                            juce::AudioBuffer<float> tmp (
-                                channels > 2 ? pluginBusScratch.getArrayOfWritePointers()
-                                             : scratchPtr(),
-                                channels, 0, numSamples);
-                            tmp.clear();
-                            slot.processBlock (tmp, midiScratch, enginePlayHead.info);
-                        }
+        }
+        else if (releaseHeldOnJump)
+        {
+            for (auto& s : synths)
+                s.allNotesOff();
+            for (auto& offs : pendingOffs)
+                for (auto& o : offs)
+                    o.note = -1;
         }
         wasPlaying = isPlaying;
 
@@ -1074,13 +1104,16 @@ namespace dishsoap
             masterPeak.store (0.0f);
             masterPeakL.store (0.0f);
             masterPeakR.store (0.0f);
-            renderPreview (buffer);   // audition works while stopped, too
+            if (! offline)
+            {
+                renderPreview (buffer);   // audition works while stopped, too
 
-            if (monitorInput.load())  // …and so does direct input monitoring
-                for (int ch = 0; ch < numChannels; ++ch)
-                    buffer.addFrom (ch, 0, monitorScratch, juce::jmin (ch, 1), 0, numSamples);
+                if (monitorInput.load())  // …and so does direct input monitoring
+                    for (int ch = 0; ch < numChannels; ++ch)
+                        buffer.addFrom (ch, 0, monitorScratch, juce::jmin (ch, 1), 0, numSamples);
 
-            renderCalibrationBurst (buffer);   // calibration runs while stopped
+                renderCalibrationBurst (buffer);   // calibration runs while stopped
+            }
             updateLoudness (buffer, numSamples);
             clickSample = -1; lastClickPulse = -1;   // no metronome while stopped
 
@@ -1143,11 +1176,50 @@ namespace dishsoap
         constexpr float gainModRangeDb = 12.0f;   // depth 1.0 → ±12 dB of swing
 
         // Every buffer that may receive routed audio must be silent BEFORE the
-        // first feeder adds into it.
+        // first feeder adds into it. Also reset index-keyed per-track runtime
+        // state whenever a different track identity moves into slot `t`
+        // (track insert/delete/reorder during playback) so old pending note-offs,
+        // filter memory, or launcher slots cannot leak onto a different track.
         for (int t = 0; t < trackCount; ++t)
+        {
             trackBuffers[(size_t) t].clear (0, numSamples);
+            sidechainBuffers[(size_t) t].clear (0, numSamples);
+
+            const auto identity = state->tracks[(size_t) t].timingIdentity;
+            if (identity != 0)
+            {
+                const auto prevIdentity = audioTrackIdentities[(size_t) t];
+                if (prevIdentity != 0 && prevIdentity != identity)
+                {
+                    synths[(size_t) t].reset();
+                    for (auto& o : pendingOffs[(size_t) t])
+                        o.note = -1;
+                    instrumentHeld[(size_t) t].clear();
+                    audioFxHeld[(size_t) t].clear();
+                    instrumentChainSignature[(size_t) t] = 0;
+                    for (auto& f : inputHp[(size_t) t])
+                        f.reset();
+                    inputHpHz[(size_t) t] = 0.0f;
+                    modFollowerStates[(size_t) t].fill (0.0f);
+                    sessionOwnedPrev[(size_t) t] = false;
+                    lPlaying[(size_t) t] = kLNone;
+                    lQueued[(size_t) t] = kLNone;
+                    lPlayingA[(size_t) t].store (kLNone);
+                    lQueuedA[(size_t) t].store (kLNone);
+                    lPosA[(size_t) t].store (0.0f);
+                }
+                audioTrackIdentities[(size_t) t] = identity;
+            }
+        }
+        for (int t = trackCount; t < maxTracks; ++t)
+            audioTrackIdentities[(size_t) t] = 0;
 
         lastParallelNodeCount.store (0, std::memory_order_relaxed);
+
+        // Acquire the launcher snapshot once on the single audio callback
+        // thread before parallel track rendering: RealtimeStateExchange is
+        // strictly single-consumer and must never be called from render workers.
+        const auto* launcherState = launcherExchange.acquire();
 
         // One node owns only its track-indexed state. Shared fan-in (sends,
         // auxiliaries, PFL and the master sum) is reduced deterministically after
@@ -1167,62 +1239,70 @@ namespace dishsoap
             const bool offlineProbeOwns =
                 offlineProbeTrack.load (std::memory_order_acquire) == t;
 
-            // Session vs Arrangement: if a launcher clip is playing on this
-            // track, the session clip OWNS it — mute this track's timeline
-            // (arrangement) audio + MIDI clips. Computed from the block-start
-            // launcher state (before renderLauncherTrack fires this block), so
-            // the take-over lands cleanly on a bar boundary. Live input and the
-            // launcher voice itself are unaffected.
-            const bool sessionOwns = isPlaying && (lPlaying[(size_t) t] != kLNone);
+            // Inspect the plugin chain up front:
+            //  - `hasInstrumentSlot` includes bypassed instrument slots so a
+            //    bypassed hosted instrument stays silent instead of falling back
+            //    to the built-in SimpleSynth.
+            //  - `activeInstrumentSlot` is the non-bypassed instrument (in-process
+            //    or sandboxed).
+            //  - `hasMidiAudioFx` covers MIDI-accepting audio inserts (vocoder,
+            //    resonator, etc.) on both MIDI and audio tracks.
+            bool hasInstrumentSlot = false;
+            const PluginSlot* activeInstrumentSlot = nullptr;
+            bool hasMidiAudioFx = false;
+            bool hasMidiFx = false;
+            for (const auto& slot : track.plugins)
+            {
+                if (! slot.isValid())
+                    continue;
+                if (slot.stage == PluginStage::midifx && ! slot.bypassed)
+                    hasMidiFx = true;
+                else if (slot.stage == PluginStage::instrument)
+                {
+                    hasInstrumentSlot = true;
+                    if (! slot.bypassed && activeInstrumentSlot == nullptr)
+                        activeInstrumentSlot = &slot;
+                }
+                else if (slot.stage == PluginStage::audiofx && ! slot.bypassed
+                         && slot.acceptsMidi())
+                {
+                    hasMidiAudioFx = true;
+                }
+            }
+            juce::AudioProcessor* instrument = activeInstrumentSlot != nullptr
+                                             ? activeInstrumentSlot->instance.get() : nullptr;
+            const bool useBuiltinSynth = track.isMidi && ! hasInstrumentSlot;
+            const bool hasPluginMidiConsumer = activeInstrumentSlot != nullptr || hasMidiAudioFx;
 
-            // 1) This track's own content (buses/returns have none — their
-            //    input was already summed in by upstream tracks).
+            appendMpeSetup (t, instrument, nodeMidi);
+
+            // 1a) The clip launcher's voice for this track runs BEFORE computing
+            //     `sessionOwns` and BEFORE rendering arrangement clips/notes.
+            //     That way, a clip launching on sample 0 of this block immediately
+            //     silences held arrangement notes at `fireAt`, emits its own beat-1
+            //     audio/MIDI cleanly, and owns the track on this block without its
+            //     beat-1 note being killed on the following block. Offline renders
+            //     always render the arrangement cleanly without live launcher state.
             juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, 0, numSamples);
+            if (isPlaying && ! offline && ! offlineProbeOwns)
+                renderLauncherTrack (t, launcherState, state, view, numSamples,
+                                     playheadSamples, useBuiltinSynth,
+                                     hasPluginMidiConsumer, nodeMidi);
+
+            const bool sessionOwns = isPlaying && ! offline && (lPlaying[(size_t) t] != kLNone);
+            sessionOwnedPrev[(size_t) t] = sessionOwns;
+
+            // 1b) This track's own arrangement audio (buses/returns have none —
+            //     their input was already summed in by upstream tracks).
             if (isPlaying && ! sessionOwns && ! offlineProbeOwns)
                 for (const auto& clip : track.clips)
                     renderClip (clip, view, blockStartSec);
 
-            // Which plugin (if any) is this track's instrument? Use the slot
-            // tag, not acceptsMidi — a MIDI-FX accepts MIDI too.
-            juce::AudioProcessor* instrument = nullptr;
-            for (const auto& slot : track.plugins)
-                if (slot.stage == PluginStage::instrument && ! slot.bypassed && slot.instance != nullptr)
-                {
-                    instrument = slot.instance.get();
-                    break;
-                }
-
-            appendMpeSetup (t, instrument, nodeMidi);
-
-            // This track's note stream — built below, then fed through the
-            // MIDI-FX chain and into the instrument. Cleared per track so a
-            // MIDI-FX never sees a stale buffer from another track.
-            // Session just took over this track: silence any held timeline MIDI
-            // notes so they don't sustain under the launcher clip. Done before
-            // renderLauncherTrack adds the session clip's own notes below.
-            if (sessionOwns && ! sessionOwnedPrev[(size_t) t])
-            {
-                synths[(size_t) t].allNotesOff();                    // built-in synth voices
-                for (auto& o : pendingOffs[(size_t) t])              // plugin-instrument notes
-                    if (o.note >= 0)
-                    {
-                        nodeMidi.addEvent (juce::MidiMessage::noteOff (o.channel, o.note), 0);
-                        o.note = -1;
-                    }
-            }
-            sessionOwnedPrev[(size_t) t] = sessionOwns;
-
-            // 1b) The clip launcher's voice for this track: audio slots mix
-            // straight into `view` before gain/pan/plugins; MIDI slots fire the
-            // built-in synth (rendered in the isMidi branch below) or land in
-            // midiScratch for a plugin instrument.
-            if (isPlaying && ! offlineProbeOwns)
-                renderLauncherTrack (t, launcherExchange.acquire(), state, view, numSamples,
-                                     playheadSamples, instrument != nullptr, nodeMidi);
-
             if (track.isMidi)
             {
-                const double blockEndSec = blockStartSec + numSamples / sampleRate;
+                // Exact end timestamp matching the next block's `blockStartSec`
+                // bit-for-bit, preventing IEEE-754 boundary drops or double hits.
+                const double blockEndSec = (double) (playheadSamples + numSamples) / sampleRate;
                 auto it = std::lower_bound (track.notes.begin(), track.notes.end(),
                                             blockStartSec,
                                             [] (const NoteEvent& n, double tSec)
@@ -1248,22 +1328,24 @@ namespace dishsoap
                     }
                 };
 
-                if (instrument == nullptr)
+                if (useBuiltinSynth)
                 {
                     synths[(size_t) t].setBendRange (track.mpeConfig != 0
                         ? track.mpePitchRange : 2);
                     // No plugin instrument: the built-in synth plays the notes
-                    // directly (length-based). MIDI-FX need an instrument plugin.
-                    // Skip the TIMELINE notes when the session clip owns the
-                    // track (the launcher's own notes were already queued into
-                    // this synth by renderLauncherTrack); still render so those
-                    // session notes sound.
+                    // directly (length-based). Skip TIMELINE notes when the
+                    // session clip owns the track (launcher notes were already
+                    // queued into this synth by renderLauncherTrack); still
+                    // render so those session notes sound.
                     if (isPlaying && ! sessionOwns && ! offlineProbeOwns)
-                        for (; it != track.notes.end() && it->startSeconds < blockEndSec; ++it)
-                            synths[(size_t) t].noteOn (it->note, it->velocity,
-                                (juce::int64) (it->lengthSeconds * sampleRate),
-                                (int) ((it->startSeconds - blockStartSec) * sampleRate),
-                                it->channel);
+                        for (auto sit = it; sit != track.notes.end() && sit->startSeconds < blockEndSec; ++sit)
+                        {
+                            const int at = juce::jlimit (0, juce::jmax (0, numSamples - 1),
+                                (int) ((sit->startSeconds - blockStartSec) * sampleRate));
+                            synths[(size_t) t].noteOn (sit->note, sit->velocity,
+                                (juce::int64) (sit->lengthSeconds * sampleRate),
+                                at, sit->channel);
+                        }
                     forEachHeldNote ([&] (const NoteEvent& n, juce::int64 remaining)
                     {
                         synths[(size_t) t].noteOn (n.note, n.velocity, remaining, 0, n.channel);
@@ -1281,10 +1363,12 @@ namespace dishsoap
 
                     synths[(size_t) t].render (view, numSamples);
                 }
-                else
+
+                if (hasPluginMidiConsumer)
                 {
-                    // Plugin instrument: emit ons now, park the offs (they may
-                    // land many blocks later) into midiScratch for the chain.
+                    // Plugin instrument or MIDI-accepting audio insert: emit ons
+                    // now, park the offs (they may land many blocks later) into
+                    // nodeMidi for the chain.
                     auto& offs = pendingOffs[(size_t) t];
 
                     // Controller/expression messages are inserted before note
@@ -1295,25 +1379,35 @@ namespace dishsoap
                         auto cit = std::lower_bound (track.ccEvents.begin(), track.ccEvents.end(),
                             blockStartSec, [] (const CcEvent& e, double s) { return e.timeSeconds < s; });
                         for (; cit != track.ccEvents.end() && cit->timeSeconds < blockEndSec; ++cit)
-                            nodeMidi.addEvent (cit->msg,
+                        {
+                            const int at = juce::jlimit (0, juce::jmax (0, numSamples - 1),
                                 (int) ((cit->timeSeconds - blockStartSec) * sampleRate));
+                            nodeMidi.addEvent (cit->msg, at);
+                        }
                     }
 
                     // Chased notes start on the block's first sample, after the
                     // controllers above, and end where they would have.
                     forEachHeldNote ([&] (const NoteEvent& n, juce::int64 remaining)
                     {
+                        releasePendingNoteIfActive (t, n.note, n.channel, 0, nodeMidi);
                         nodeMidi.addEvent (
                             juce::MidiMessage::noteOn (n.channel, n.note, n.velocity), 0);
                         schedulePendingOff (t, n.note, n.channel, remaining, 0, nodeMidi);
                     });
 
                     // Timeline note-ons are muted while the session clip owns the
-                    // track (the launcher's notes already went into midiScratch).
+                    // track (the launcher's notes already went into nodeMidi).
+                    // Any active pending note-off on the same pitch/channel is
+                    // flushed BEFORE the new note-on so back-to-back legato and
+                    // overlapping notes emit [NoteOff, NoteOn] and never let the
+                    // earlier note's off cancel the new note.
                     if (isPlaying && ! sessionOwns && ! offlineProbeOwns)
                         for (; it != track.notes.end() && it->startSeconds < blockEndSec; ++it)
                         {
-                            const int at = (int) ((it->startSeconds - blockStartSec) * sampleRate);
+                            const int at = juce::jlimit (0, juce::jmax (0, numSamples - 1),
+                                (int) ((it->startSeconds - blockStartSec) * sampleRate));
+                            releasePendingNoteIfActive (t, it->note, it->channel, at, nodeMidi);
                             nodeMidi.addEvent (
                                 juce::MidiMessage::noteOn (it->channel, it->note, it->velocity), at);
                             schedulePendingOff (t, it->note, it->channel,
@@ -1327,7 +1421,8 @@ namespace dishsoap
                         if (o.samplesLeft < numSamples)
                         {
                             nodeMidi.addEvent (juce::MidiMessage::noteOff (o.channel, o.note),
-                                                  (int) o.samplesLeft);
+                                               juce::jlimit (0, juce::jmax (0, numSamples - 1),
+                                                             (int) o.samplesLeft));
                             o.note = -1;
                         }
                         else
@@ -1356,17 +1451,25 @@ namespace dishsoap
                             nodeMidi.addEvent (juce::MidiMessage::noteOff (1, note),
                                                (int) (off - blockFirst));
                     }
-
-                    // Live playing lands on the edited/selected track too. The
-                    // per-event ROUTE (not the current target) decides which
-                    // track gets each event, so a note-off still reaches the
-                    // track its note-on played on after a target switch.
-                    for (int i = 0; i < liveBatchCount; ++i)
-                        if (liveBatchRoute[(size_t) i] == t)
-                        {
-                            nodeMidi.addEvent (liveBatch[(size_t) i].message(), 0);
-                        }
                 }
+                else
+                {
+                    // Instrument is bypassed (and no MIDI-accepting audiofx):
+                    // drop any parked note-offs so un-bypassing later does not
+                    // fire stale events.
+                    for (auto& o : pendingOffs[(size_t) t])
+                        o.note = -1;
+                }
+            }
+
+            // Live playing lands on the routed track for both MIDI tracks with
+            // an active instrument/MIDI-audiofx AND audio tracks hosting a
+            // MIDI-accepting audio effect (such as a vocoder or resonator).
+            if (hasPluginMidiConsumer)
+            {
+                for (int i = 0; i < liveBatchCount; ++i)
+                    if (liveBatchRoute[(size_t) i] == t)
+                        nodeMidi.addEvent (liveBatch[(size_t) i].message(), 0);
             }
 
             // Normal software monitoring enters at the actual track input, so
@@ -1378,63 +1481,20 @@ namespace dishsoap
                     buf.addFrom (ch, 0, monitorTrackBuffers[(size_t) t], ch,
                                  0, numSamples);
 
-            // Input stage: trim + polarity, applied to this track's own content
-            // before the inserts, so trim drives the plugins and a polarity flip
-            // fixes a mis-wired mic before anything downstream reacts to it.
-            // Buses/returns have no content of their own at this point, so this
-            // is the track's input by definition.
-            if (track.invertPol || std::abs (track.trimDb) > 1.0e-6f)
-            {
-                const float g = juce::Decibels::decibelsToGain (track.trimDb)
-                                    * (track.invertPol ? -1.0f : 1.0f);
-                for (int ch = 0; ch < view.getNumChannels(); ++ch)
-                    juce::FloatVectorOperations::multiply (view.getWritePointer (ch), g, numSamples);
-            }
-
-            // Input high-pass, last in the input stage so it filters what the
-            // inserts will actually see. Coefficients are rebuilt only when the
-            // cutoff changed (a compare per block, not a recompute) and the
-            // filters are pre-allocated members - no allocation on this thread.
-            if (track.hpHz > 0.0f && t < maxTracks)
-            {
-                if (std::abs (inputHpHz[(size_t) t] - track.hpHz) > 1.0e-4f)
-                {
-                    inputHpHz[(size_t) t] = track.hpHz;
-                    for (auto& f : inputHp[(size_t) t])
-                    {
-                        f.makeHighpass (sampleRate, track.hpHz, 0.707f);
-                        f.reset();   // a cutoff change must not ring out the old state
-                    }
-                }
-
-                const int chans = juce::jmin (view.getNumChannels(), 2);
-                for (int ch = 0; ch < chans; ++ch)
-                {
-                    auto* d = view.getWritePointer (ch);
-                    auto& f = inputHp[(size_t) t][(size_t) ch];
-                    for (int i = 0; i < numSamples; ++i)
-                        d[i] = f.process (d[i]);
-                }
-            }
-            else if (t < maxTracks && inputHpHz[(size_t) t] != 0.0f)
-            {
-                // Switched off: forget the cutoff so re-enabling starts clean
-                // rather than resuming a filter mid-ring.
-                inputHpHz[(size_t) t] = 0.0f;
-                for (auto& f : inputHp[(size_t) t]) f.reset();
-            }
-
-            // Resolve every source once. The fixed array bounds runtime work
-            // even if a hand-edited project contains an excessive source list.
+            // Resolve every transport/static modulation source once before the
+            // plugin chain (so LFO/envelope/step/macro can modulate MIDI-FX and
+            // instrument parameters too). Envelope followers depend on the
+            // track's input audio, so they run inside `applyTrackInputStage`
+            // — before inserts on audio/built-in-synth tracks, and immediately
+            // after the instrument plugin on hosted-instrument tracks.
             std::array<float, maxTrackModulators> modValues {};
             const int modCount = juce::jmin ((int) track.modulators.size(), maxTrackModulators);
-            float inputLevel = 0.0f;
-            for (int ch = 0; ch < view.getNumChannels(); ++ch)
-                inputLevel = juce::jmax (inputLevel, view.getMagnitude (ch, 0, numSamples));
 
             for (int modIndex = 0; modIndex < modCount; ++modIndex)
             {
                 const auto& mod = track.modulators[(size_t) modIndex];
+                if (mod.source == dsp::TrackModSource::follower)
+                    continue;
                 const double cycles = mod.sync
                     ? blockQuarter / juce::jmax (1.0e-6, mod.rateBeats)
                     : blockStartSec * mod.rateHz;
@@ -1455,16 +1515,7 @@ namespace dishsoap
                         break;
                     }
                     case dsp::TrackModSource::follower:
-                    {
-                        const float detector = juce::jlimit (0.0f, 1.0f,
-                            inputLevel * juce::Decibels::decibelsToGain (mod.sensitivityDb));
-                        auto& stateValue = modFollowerStates[(size_t) t][(size_t) modIndex];
-                        stateValue = dsp::followEnvelopeBlock (stateValue, detector, sampleRate,
-                            numSamples, mod.attackMs, mod.releaseMs);
-                        modValues[(size_t) modIndex] = mod.bipolar
-                            ? stateValue * 2.0f - 1.0f : stateValue;
                         break;
-                    }
                     case dsp::TrackModSource::step:
                     {
                         const double elapsedSteps = mod.sync
@@ -1481,15 +1532,81 @@ namespace dishsoap
                 }
             }
 
+            // Input stage: trim + polarity + input HPF + follower modulators.
+            // Applied before inserts on audio / SimpleSynth tracks, and right
+            // after the hosted instrument on instrument tracks so it shapes the
+            // actual audio produced by the instrument before downstream inserts.
+            bool inputStageApplied = false;
+            auto applyTrackInputStage = [&] ()
+            {
+                if (inputStageApplied)
+                    return;
+                inputStageApplied = true;
+
+                if (track.invertPol || std::abs (track.trimDb) > 1.0e-6f)
+                {
+                    const float g = juce::Decibels::decibelsToGain (track.trimDb)
+                                        * (track.invertPol ? -1.0f : 1.0f);
+                    for (int ch = 0; ch < view.getNumChannels(); ++ch)
+                        juce::FloatVectorOperations::multiply (view.getWritePointer (ch), g, numSamples);
+                }
+
+                if (track.hpHz > 0.0f && t < maxTracks)
+                {
+                    if (std::abs (inputHpHz[(size_t) t] - track.hpHz) > 1.0e-4f)
+                    {
+                        inputHpHz[(size_t) t] = track.hpHz;
+                        for (auto& f : inputHp[(size_t) t])
+                        {
+                            f.makeHighpass (sampleRate, track.hpHz, 0.707f);
+                            f.reset();   // a cutoff change must not ring out the old state
+                        }
+                    }
+
+                    const int chans = juce::jmin (view.getNumChannels(), 2);
+                    for (int ch = 0; ch < chans; ++ch)
+                    {
+                        auto* d = view.getWritePointer (ch);
+                        auto& f = inputHp[(size_t) t][(size_t) ch];
+                        for (int i = 0; i < numSamples; ++i)
+                            d[i] = f.process (d[i]);
+                    }
+                }
+                else if (t < maxTracks && inputHpHz[(size_t) t] != 0.0f)
+                {
+                    // Switched off: forget the cutoff so re-enabling starts clean
+                    // rather than resuming a filter mid-ring.
+                    inputHpHz[(size_t) t] = 0.0f;
+                    for (auto& f : inputHp[(size_t) t]) f.reset();
+                }
+
+                float inputLevel = 0.0f;
+                for (int ch = 0; ch < view.getNumChannels(); ++ch)
+                    inputLevel = juce::jmax (inputLevel, view.getMagnitude (ch, 0, numSamples));
+
+                for (int modIndex = 0; modIndex < modCount; ++modIndex)
+                {
+                    const auto& mod = track.modulators[(size_t) modIndex];
+                    if (mod.source != dsp::TrackModSource::follower)
+                        continue;
+                    const float detector = juce::jlimit (0.0f, 1.0f,
+                        inputLevel * juce::Decibels::decibelsToGain (mod.sensitivityDb));
+                    auto& stateValue = modFollowerStates[(size_t) t][(size_t) modIndex];
+                    stateValue = dsp::followEnvelopeBlock (stateValue, detector, sampleRate,
+                        numSamples, mod.attackMs, mod.releaseMs);
+                    modValues[(size_t) modIndex] = mod.bipolar
+                        ? stateValue * 2.0f - 1.0f : stateValue;
+                }
+            };
+
+            if (! hasInstrumentSlot)
+                applyTrackInputStage();
+
             // Insert chain: param automation, then each plugin in staged order
             // (snapshot is ordered midifx → instrument → audiofx). MIDI-FX
-            // transform midiScratch in place; the instrument and any explicitly
+            // transform nodeMidi in place; the instrument and any explicitly
             // MIDI-aware audio insert consume that same transformed stream.
             // Ordinary audio effects still get an empty MIDI buffer.
-            // Identity of the enabled MIDI-effect chain + instrument. When it
-            // changes (an effect added, removed or bypassed, the instrument
-            // swapped), notes generated by the old chain - an arpeggio, the
-            // extra notes of a chord - would never receive their note-offs.
             std::uintptr_t chainSignature = 0;
             for (const auto& slot : track.plugins)
                 if ((slot.stage == PluginStage::midifx || slot.stage == PluginStage::instrument)
@@ -1501,30 +1618,93 @@ namespace dishsoap
             const bool instrumentChainChanged = chainSignature != instrumentChainSignature[(size_t) t];
             instrumentChainSignature[(size_t) t] = chainSignature;
             auto& heldByInstrument = instrumentHeld[(size_t) t];
+            auto& heldByAudioFx    = audioFxHeld[(size_t) t];
+
+            // Prepend transport stop/panic/jump flush messages to MIDI-FX once
+            // before they run, so stateful arpeggiators/chord-holders reset in
+            // the same single processBlock call as this block's new events.
+            if (hasMidiFx && (flushPluginsOnCut || releaseHeldOnJump))
+            {
+                auto& flush = scratch.release;
+                flush.clear();
+                for (int ch = 1; ch <= 16; ++ch)
+                {
+                    flush.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
+                    flush.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
+                    if (cutSound)
+                        flush.addEvent (juce::MidiMessage::allSoundOff (ch), 0);
+                }
+                flush.addEvents (nodeMidi, 0, -1, 0);
+                nodeMidi.swapWith (flush);
+            }
+
+            auto buildConsumerMidi = [&] (HeldNoteTracker& held, bool extraRelease) -> juce::MidiBuffer&
+            {
+                auto& out = scratch.plugin;
+                out.clear();
+                const bool doFlush = flushPluginsOnCut || releaseHeldOnJump
+                                  || (extraRelease && held.any());
+                if (doFlush)
+                {
+                    held.releaseAll (out, 0);
+                    if (flushPluginsOnCut)
+                    {
+                        for (int ch = 1; ch <= 16; ++ch)
+                        {
+                            out.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
+                            out.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
+                            if (cutSound)
+                                out.addEvent (juce::MidiMessage::allSoundOff (ch), 0);
+                        }
+                    }
+                    else if (releaseHeldOnJump)
+                    {
+                        for (int ch = 1; ch <= 16; ++ch)
+                            out.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
+                    }
+                }
+                out.addEvents (nodeMidi, 0, -1, 0);
+                held.observe (out);
+                return out;
+            };
 
             for (int slotIndex = 0; slotIndex < (int) track.plugins.size(); ++slotIndex)
             {
                 const auto& slot = track.plugins[(size_t) slotIndex];
+                if (slot.stage == PluginStage::audiofx && ! inputStageApplied)
+                    applyTrackInputStage();
+
                 if (slot.bypassed || ! slot.isValid())
                 {
-                    // A bypassed instrument hears no MIDI, so notes it held at
-                    // the moment of bypass would never get their note-offs and
-                    // would ring again when it is switched back on. Release
-                    // them once, into a discarded buffer.
-                    if (slot.bypassed && slot.isValid() && slot.stage == PluginStage::instrument
-                        && heldByInstrument.any())
+                    // A bypassed instrument (or MIDI-accepting audio insert)
+                    // hears no MIDI, so notes it held at the moment of bypass
+                    // would never get their note-offs and would ring again when
+                    // switched back on. Release them once, into a discarded buffer.
+                    if (slot.bypassed && slot.isValid())
                     {
-                        auto& release = scratch.release;
-                        release.clear();
-                        heldByInstrument.releaseAll (release, 0);
-                        const int channels = juce::jlimit (2, maxPluginBusChannels,
-                                                           slot.pluginBufferChannels);
-                        juce::AudioBuffer<float> sink (scratch.pluginBus.getArrayOfWritePointers(),
-                                                       channels, numSamples);
-                        sink.clear();
-                        slot.processBlock (sink, release, enginePlayHead.info, offline, offlineSerial);
-                        sink.clear();
+                        HeldNoteTracker* bypassedHeld = nullptr;
+                        if (slot.stage == PluginStage::instrument && heldByInstrument.any())
+                            bypassedHeld = &heldByInstrument;
+                        else if (slot.stage == PluginStage::audiofx && slot.acceptsMidi()
+                                 && heldByAudioFx.any())
+                            bypassedHeld = &heldByAudioFx;
+
+                        if (bypassedHeld != nullptr)
+                        {
+                            auto& release = scratch.release;
+                            release.clear();
+                            bypassedHeld->releaseAll (release, 0);
+                            const int channels = juce::jlimit (2, maxPluginBusChannels,
+                                                               slot.pluginBufferChannels);
+                            juce::AudioBuffer<float> sink (scratch.pluginBus.getArrayOfWritePointers(),
+                                                           channels, numSamples);
+                            sink.clear();
+                            slot.processBlock (sink, release, enginePlayHead.info, offline, offlineSerial);
+                            sink.clear();
+                        }
                     }
+                    if (slot.stage == PluginStage::instrument && ! inputStageApplied)
+                        applyTrackInputStage();
                     continue;
                 }
 
@@ -1632,18 +1812,6 @@ namespace dishsoap
                         offlinePluginFailure.store (true, std::memory_order_release);
                 };
 
-                // A plug-in may empty or replace the buffer it is given: JUCE
-                // does so after every hosted VST3, and most bundled instruments
-                // clear theirs. Only a MIDI effect's result belongs to the rest
-                // of the chain, so instruments and audio inserts get a copy.
-                const auto copyOfNodeMidi = [&]() -> juce::MidiBuffer&
-                {
-                    auto& copy = scratch.plugin;
-                    copy.clear();
-                    copy.addEvents (nodeMidi, 0, -1, 0);
-                    return copy;
-                };
-
                 switch (slot.stage)
                 {
                     case PluginStage::midifx:
@@ -1651,24 +1819,14 @@ namespace dishsoap
                         break;
 
                     case PluginStage::instrument:
-                        // The chain in front changed: end what the old chain
-                        // started before this block's own events.
-                        if (instrumentChainChanged && heldByInstrument.any())
-                        {
-                            auto& release = scratch.release;
-                            release.clear();
-                            heldByInstrument.releaseAll (release, 0);
-                            release.addEvents (nodeMidi, 0, -1, 0);
-                            nodeMidi.swapWith (release);
-                        }
-                        heldByInstrument.observe (nodeMidi);
-
+                    {
                         // Keep the post-MIDI-FX note stream available to any
                         // later audio insert that explicitly consumes MIDI
                         // (for example the vocoder's internal carrier). Plain
                         // audio effects still receive an empty buffer below.
-                        if (auto& instrumentMidi = copyOfNodeMidi();
-                            ! slot.outputRoutes.empty() && slot.pluginBufferChannels > 2)
+                        auto& instrumentMidi = buildConsumerMidi (
+                            heldByInstrument, instrumentChainChanged);
+                        if (! slot.outputRoutes.empty() && slot.pluginBufferChannels > 2)
                         {
                             const int channels = juce::jlimit (
                                 2, maxPluginBusChannels, slot.pluginBufferChannels);
@@ -1690,13 +1848,16 @@ namespace dishsoap
                         {
                             processSlot (view, instrumentMidi);
                         }
+                        applyTrackInputStage();
                         break;
+                    }
 
                     case PluginStage::audiofx:
                     default:
                     {
                         juce::MidiBuffer noMidi;
-                        auto& effectMidi = slot.acceptsMidi() ? copyOfNodeMidi() : noMidi;
+                        auto& effectMidi = slot.acceptsMidi()
+                            ? buildConsumerMidi (heldByAudioFx, false) : noMidi;
                         const bool routedKey = slot.sidechainSourceIndex >= 0
                             && slot.sidechainSourceIndex < trackCount
                             && slot.sidechainChannels > 0;
@@ -1717,8 +1878,10 @@ namespace dishsoap
 
                             if (routedKey)
                             {
+                                // Read the pre-PDC post-fader key buffer so the
+                                // detector aligns with this track's pre-PDC audio.
                                 const auto& key =
-                                    trackBuffers[(size_t) slot.sidechainSourceIndex];
+                                    sidechainBuffers[(size_t) slot.sidechainSourceIndex];
                                 if (slot.sidechainChannels == 1)
                                 {
                                     nodePluginBus.copyFrom (2, 0, key.getReadPointer (0),
@@ -1749,6 +1912,9 @@ namespace dishsoap
                     }
                 }
             }
+
+            if (! inputStageApplied)
+                applyTrackInputStage();
 
             // Preserve the pre-fader tap before processing the node in place.
             // A delayed track needs this copy even without sends: the same delay
@@ -1798,7 +1964,9 @@ namespace dishsoap
             // VCA: add the controlling fader's dB, evaluated the same way, so a
             // VCA's own automation moves its members. Adding in dB is what
             // makes it a VCA rather than a bus - the member keeps its own
-            // routing, inserts and sends, and only its level moves.
+            // routing, inserts and sends, and only its level moves. Muting the
+            // VCA (static or automated) also mutes its members.
+            bool vcaMutedNow = false;
             if (track.vcaIndex >= 0 && track.vcaIndex < (int) state->tracks.size())
             {
                 const auto& vca = state->tracks[(size_t) track.vcaIndex];
@@ -1808,6 +1976,9 @@ namespace dishsoap
                      + (vca.gainTrimAuto.empty()
                           ? 0.0f
                           : automation::evaluate (vca.gainTrimAuto, blockStartSec));
+                vcaMutedNow = ! vca.audible
+                           || (! vca.muteAuto.empty()
+                               && automation::evaluate (vca.muteAuto, blockStartSec) >= 0.5f);
             }
             const float panTrim = track.panTrimAuto.empty()
                 ? 0.0f : automation::evaluate (track.panTrimAuto, blockStartSec);
@@ -1831,9 +2002,11 @@ namespace dishsoap
                                 : automation::evaluate (track.panRightAuto, blockStartSec))
                                 + panRightTrim + panMod);
 
-            // Mute automation overrides the static audible flag for this block.
-            const bool mutedNow = ! track.muteAuto.empty()
-                               && automation::evaluate (track.muteAuto, blockStartSec) >= 0.5f;
+            // Mute automation (or a muted controlling VCA) overrides the static
+            // audible flag for this block.
+            const bool mutedNow = vcaMutedNow
+                               || (! track.muteAuto.empty()
+                                   && automation::evaluate (track.muteAuto, blockStartSec) >= 0.5f);
 
             trackGains[(size_t) t].setTargetValue (
                 (track.audible && ! mutedNow) ? juce::Decibels::decibelsToGain (gDb) : 0.0f);
@@ -1923,6 +2096,12 @@ namespace dishsoap
             trackRms[(size_t) t].store (numSamples > 0
                 ? std::sqrt ((preMeters ? preSumSq : sumSq) / (float) (numSamples * 2)) : 0.0f);
 
+            // Capture the post-fader signal BEFORE PDC delay so downstream
+            // sidechain detectors receive a key time-aligned with their own
+            // pre-PDC input audio.
+            for (int ch = 0; ch < 2; ++ch)
+                sidechainBuffers[(size_t) t].copyFrom (ch, 0, buf, ch, 0, numSamples);
+
             // 5) Combined PDC + signed user track delay. It is applied after the
             //    complete strip, so inserts, automation and fader moves shift
             //    together. The paired pre-fader path shifts by the same amount,
@@ -1984,7 +2163,7 @@ namespace dishsoap
                         1, 0, pre, 1, 0, numSamples, gain * pr);
                 }
 
-            if (track.pfl)
+            if (! offline && track.pfl)
                 for (int ch = 0; ch < 2; ++ch)
                     pflBus.addFrom (ch, 0, pre, ch, 0, numSamples);
 
@@ -2079,7 +2258,7 @@ namespace dishsoap
             for (int i = 0; i < trackCount; ++i)
                 anyPfl = anyPfl || state->tracks[(size_t) i].pfl;
 
-            if (anyPfl && ! hasExportTap)
+            if (! offline && anyPfl && ! hasExportTap)
             {
                 if (cueOutput != nullptr && cueOutput->getNumSamples() == numSamples)
                 {
@@ -2316,18 +2495,21 @@ namespace dishsoap
             recordIoWriters.fetch_sub (1, std::memory_order_release);
         captureRecordBlock = false;
 
-        renderPreview (buffer);   // audition rides on top, outside the mix
+        if (! offline)
+        {
+            renderPreview (buffer);   // audition rides on top, outside the mix
 
-        // Input monitoring: hear what's being recorded, outside the mix path
-        // (so the master fader can't accidentally feed back the input).
-        if (monitorInput.load() && lowLatencyMonitoring.load (std::memory_order_relaxed))
-            for (int ch = 0; ch < numChannels; ++ch)
-                buffer.addFrom (ch, 0, monitorScratch, juce::jmin (ch, 1), 0, numSamples);
+            // Input monitoring: hear what's being recorded, outside the mix path
+            // (so the master fader can't accidentally feed back the input).
+            if (monitorInput.load() && lowLatencyMonitoring.load (std::memory_order_relaxed))
+                for (int ch = 0; ch < numChannels; ++ch)
+                    buffer.addFrom (ch, 0, monitorScratch, juce::jmin (ch, 1), 0, numSamples);
 
-        renderCalibrationBurst (buffer);
-        auto& clickTarget = metronomeToCue.load (std::memory_order_relaxed)
-                                && cueOutput != nullptr ? *cueOutput : buffer;
-        renderMetronome (clickTarget, numSamples, playheadSamples, state);
+            renderCalibrationBurst (buffer);
+            auto& clickTarget = metronomeToCue.load (std::memory_order_relaxed)
+                                    && cueOutput != nullptr ? *cueOutput : buffer;
+            renderMetronome (clickTarget, numSamples, playheadSamples, state);
+        }
 
         // Monitor section - the very last thing before the device, after every
         // meter and the LUFS tap, so what you SEE stays the true mix while what
@@ -2503,6 +2685,23 @@ namespace dishsoap
                 const float s = tick.getSample (0, clickSample++) * level * kindGain;
                 for (int ch = 0; ch < numCh; ++ch)
                     buffer.getWritePointer (ch)[i] += s;
+            }
+        }
+    }
+
+    void PlaybackEngine::releasePendingNoteIfActive (int trackIndex, int note, int channel,
+                                                     int atSample, juce::MidiBuffer& midi) noexcept
+    {
+        auto& offs = pendingOffs[(size_t) trackIndex];
+        for (auto& o : offs)
+        {
+            if (o.note == note && o.channel == channel)
+            {
+                const int offAt = o.samplesLeft < (juce::int64) atSample
+                                ? juce::jmax (0, (int) o.samplesLeft)
+                                : atSample;
+                midi.addEvent (juce::MidiMessage::noteOff (o.channel, o.note), offAt);
+                o.note = -1;
             }
         }
     }
@@ -2811,15 +3010,16 @@ namespace dishsoap
         const auto* state = previewExchange.acquire();
         if (state == nullptr || state->sample == nullptr)
         {
-            lastPreviewSample = nullptr;
+            lastPreviewState = nullptr;
             return;
         }
 
-        // A different sample pointer means a fresh audition: restart.
-        if (state->sample.get() != lastPreviewSample)
+        // A new PreviewState publication means a fresh audition (even when
+        // re-auditioning the same cached LoadedSample pointer): restart.
+        if (state != lastPreviewState)
         {
-            lastPreviewSample = state->sample.get();
-            previewPosition   = 0.0;
+            lastPreviewState = state;
+            previewPosition  = 0.0;
         }
 
         const auto srcLen = state->sample->getNumSamples();
@@ -2952,8 +3152,8 @@ namespace dishsoap
     void PlaybackEngine::renderLauncherTrack (int t, const LauncherState* ls,
                                               const EngineState* engineState,
                                               juce::AudioBuffer<float>& view, int numSamples,
-                                              juce::int64 basePos, bool hasInstrument,
-                                              juce::MidiBuffer& midi)
+                                              juce::int64 basePos, bool useBuiltinSynth,
+                                              bool feedMidiBuffer, juce::MidiBuffer& midi)
     {
         auto& playingScene = lPlaying[(size_t) t];
         auto& queued  = lQueued[(size_t) t];
@@ -2967,6 +3167,27 @@ namespace dishsoap
         auto& conditionGroup = lConditionGroup[(size_t) t];
         auto& conditionGroupFired = lConditionGroupFired[(size_t) t];
         auto& conditionPass = lConditionPass[(size_t) t];
+
+        auto releaseTrackNotesAt = [&] (int atSample)
+        {
+            const int clampedAt = juce::jlimit (0, juce::jmax (0, numSamples - 1), atSample);
+            if (useBuiltinSynth)
+                synths[(size_t) t].allNotesOff();
+            if (feedMidiBuffer)
+            {
+                for (auto& o : pendingOffs[(size_t) t])
+                    if (o.note >= 0)
+                    {
+                        midi.addEvent (juce::MidiMessage::noteOff (o.channel, o.note), clampedAt);
+                        o.note = -1;
+                    }
+            }
+            else
+            {
+                for (auto& o : pendingOffs[(size_t) t])
+                    o.note = -1;
+            }
+        };
 
         // Pull any new request (exchange: consumed exactly once).
         if (const int req = lReq[(size_t) t].exchange (kLNone); req != kLNone)
@@ -2985,7 +3206,10 @@ namespace dishsoap
 
         const LauncherSlotVoice* cur = slotFor (playingScene);
         if (playingScene != kLNone && cur == nullptr)
+        {
+            releaseTrackNotesAt (0);
             playingScene = kLNone;   // slot vanished from the model — stop cleanly
+        }
 
         // Quantum boundary inside this block? Launches/stops fire exactly there.
         // Quantum: bar (default) / beat / instant.
@@ -3024,6 +3248,9 @@ namespace dishsoap
         int begin = 0;   // where in this block the voice starts rendering
         if (queued != kLNone && fireAt >= 0)
         {
+            // Release any held timeline or previous-scene notes at the exact
+            // transition sample BEFORE emitting the newly launched clip's notes.
+            releaseTrackNotesAt (fireAt);
             playingScene = (queued == kLStop) ? kLNone : queued;
             queued  = kLNone;
             pos     = 0.0;
@@ -3050,7 +3277,7 @@ namespace dishsoap
             return;
         }
 
-        auto loopWrapped = [&]() -> bool
+        auto loopWrapped = [&] (int atSample) -> bool
         {
             cursor = 0;
             ccCursor = 0;
@@ -3077,6 +3304,7 @@ namespace dishsoap
             const int decision = resolveLauncherFollow (*trackSlots, *cur, followSequence++);
             if (decision == kFollowStop)
             {
+                releaseTrackNotesAt (atSample);
                 if (cur->sample != nullptr)
                     noteDiskMiss (cur->sample);
                 playingScene = kLNone;
@@ -3085,6 +3313,7 @@ namespace dishsoap
             }
             if (decision >= 0)
             {
+                releaseTrackNotesAt (atSample);
                 if (cur->sample != nullptr)
                     noteDiskMiss (cur->sample);
                 playingScene = decision;
@@ -3141,7 +3370,7 @@ namespace dishsoap
                 if (pos >= loopSamples)
                 {
                     pos = 0.0;
-                    if (! loopWrapped())
+                    if (! loopWrapped (i))
                         break;
                     loopSamples = cur->loopSeconds * sampleRate;
                     fadeSamples = juce::jmin (0.003 * sampleRate, loopSamples * 0.25);
@@ -3166,8 +3395,8 @@ namespace dishsoap
                        && cur->ccEvents[(size_t) ccCursor].timeSeconds <= posSec)
                 {
                     const auto& event = cur->ccEvents[(size_t) ccCursor];
-                    if (hasInstrument) midi.addEvent (event.msg, i);
-                    else               synths[(size_t) t].handleController (event.msg);
+                    if (feedMidiBuffer)  midi.addEvent (event.msg, i);
+                    if (useBuiltinSynth) synths[(size_t) t].handleController (event.msg);
                     ++ccCursor;
                 }
                 while (cursor < (int) cur->notes.size()
@@ -3204,16 +3433,20 @@ namespace dishsoap
                         conditionGroup = n.conditionGroup;
                         conditionGroupFired = fired;
                     }
-                    if (fired && hasInstrument)
+                    if (fired)
                     {
-                        midi.addEvent (juce::MidiMessage::noteOn (n.channel, n.note, n.velocity), i);
-                        schedulePendingOff (t, n.note, n.channel,
-                            i + (juce::int64) (n.lengthSeconds * sampleRate), i, midi);
-                    }
-                    else if (fired)
-                    {
-                        synths[(size_t) t].noteOn (n.note, n.velocity,
-                            (juce::int64) (n.lengthSeconds * sampleRate), i, n.channel);
+                        if (feedMidiBuffer)
+                        {
+                            releasePendingNoteIfActive (t, n.note, n.channel, i, midi);
+                            midi.addEvent (juce::MidiMessage::noteOn (n.channel, n.note, n.velocity), i);
+                            schedulePendingOff (t, n.note, n.channel,
+                                i + (juce::int64) (n.lengthSeconds * sampleRate), i, midi);
+                        }
+                        if (useBuiltinSynth)
+                        {
+                            synths[(size_t) t].noteOn (n.note, n.velocity,
+                                (juce::int64) (n.lengthSeconds * sampleRate), i, n.channel);
+                        }
                     }
                     ++cursor;
                 }
@@ -3222,7 +3455,7 @@ namespace dishsoap
                 if (pos >= loopSamples)
                 {
                     pos = 0.0;
-                    if (! loopWrapped())
+                    if (! loopWrapped (i))
                         break;
                     loopSamples = cur->loopSeconds * sampleRate;
                     if (cur->sample != nullptr)

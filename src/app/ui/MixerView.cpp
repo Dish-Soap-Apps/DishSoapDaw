@@ -572,14 +572,6 @@ namespace dishsoap
             {
                 soloSafeClickPending = false;
                 soloButton.setToggleState (ProjectModel::getTrackSolo (track), dontSendNotification);
-        {
-            // PFL is a different kind of listening, so the button says so
-            // rather than looking like a solo that behaves oddly.
-            const bool pfl = ProjectModel::getTrackPfl (track);
-            soloButton.setButtonText (pfl ? "P" : "S");
-            soloButton.setTooltip (pfl ? "PFL: listening before the fader - right-click to change"
-                                       : "Solo (after fader) - right-click for PFL and solo-safe");
-        }
                 model.undo.beginNewTransaction ("Solo safe");
                 model.setTrackSoloSafe (track, ! ProjectModel::getTrackSoloSafe (track));
                 repaint();
@@ -1131,6 +1123,14 @@ namespace dishsoap
         }
         muteButton.setToggleState (ProjectModel::getTrackMute (track), dontSendNotification);
         soloButton.setToggleState (ProjectModel::getTrackSolo (track), dontSendNotification);
+        {
+            // PFL is a different kind of listening, so the button says so
+            // rather than looking like a solo that behaves oddly.
+            const bool pfl = ProjectModel::getTrackPfl (track);
+            soloButton.setButtonText (pfl ? "P" : "S");
+            soloButton.setTooltip (pfl ? "PFL: listening before the fader - right-click to change"
+                                       : "Solo (after fader) - right-click for PFL and solo-safe");
+        }
         armButton .setToggleState (ProjectModel::getTrackArmed (track), dontSendNotification);
         if (track[ids::kind].toString() == "audio")
         {
@@ -1178,8 +1178,19 @@ namespace dishsoap
                                                       : String ("Master")));
 
         for (auto& row : sendRows)
+        {
             row.slider->setValue ((float) row.send.getProperty (ids::level, -6.0f),
                                   dontSendNotification);
+            if (row.onButton != nullptr)
+            {
+                const bool on = (bool) row.send.getProperty (ids::on, true);
+                const auto sendDest = model.getTrackById (row.send[ids::dest].toString());
+                row.onButton->setButtonText (on ? powerOnGlyph() : powerOffGlyph());
+                row.onButton->setTitle (String (on ? "Turn off" : "Turn on") + " the send to "
+                                        + sendDest[ids::name].toString());
+                row.onButton->setColour (TextButton::textColourOffId, on ? c::good : c::dim);
+            }
+        }
     }
 
     bool MixerView::ChannelStrip::wouldCreateCycle (const String& destId) const
@@ -1331,23 +1342,23 @@ namespace dishsoap
         }
 
         menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&outputButton),
-            [this, ids, vcaIds] (int result)
+            [safe = Component::SafePointer<ChannelStrip> (this), ids, vcaIds] (int result)
             {
-                if (result == 0) return;
+                if (safe == nullptr || result == 0) return;
 
                 if (result >= 100)
                 {
-                    model.undo.beginNewTransaction ("VCA assignment");
-                    model.setTrackVca (track, result == 100 ? String()
-                                                            : vcaIds[(size_t) (result - 101)]);
+                    safe->model.undo.beginNewTransaction ("VCA assignment");
+                    safe->model.setTrackVca (safe->track, result == 100 ? String()
+                                                                        : vcaIds[(size_t) (result - 101)]);
                     return;
                 }
 
-                model.undo.beginNewTransaction ("Output");
+                safe->model.undo.beginNewTransaction ("Output");
                 if (result == 1)
-                    model.setTrackOutput (track, {});
+                    safe->model.setTrackOutput (safe->track, {});
                 else if (result - 2 < (int) ids.size())
-                    model.setTrackOutput (track, ids[(size_t) (result - 2)]);
+                    safe->model.setTrackOutput (safe->track, ids[(size_t) (result - 2)]);
             });
     }
 
@@ -1408,8 +1419,8 @@ namespace dishsoap
             {
                 model.undo.beginNewTransaction ("Send on/off");
                 model.setSendOn (sendCopy, ! (bool) sendCopy.getProperty (ids::on, true));
-                rebuildSendRows();
-                resized();
+                refreshFromModel();
+                repaint();
             };
             addAndMakeVisible (*row.onButton);
 

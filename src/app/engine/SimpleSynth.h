@@ -77,6 +77,7 @@ namespace dishsoap
 
         void allNotesOff() noexcept
         {
+            sustainOn = false;
             for (auto& v : voices) { v.adsr.noteOff(); v.sustained = false; }
         }
 

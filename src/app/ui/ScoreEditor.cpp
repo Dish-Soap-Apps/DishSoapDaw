@@ -64,11 +64,13 @@ namespace dishsoap
         setWantsKeyboardFocus (true);
         setMouseClickGrabsKeyboardFocus (true);
         setTitle ("Score editor");
+        model.state.addListener (this);
         updateAccessibleDescription();
     }
 
     ScoreEditor::~ScoreEditor()
     {
+        model.state.removeListener (this);
         removeSourceListener();
     }
 
@@ -376,7 +378,7 @@ namespace dishsoap
                 safe->scorePdfOptions.measuresPerSystem = values[(size_t) (selected - 1)];
                 AccessibilityHandler::postAnnouncement (
                     "Score page setup updated", AccessibilityHandler::AnnouncementPriority::medium);
-            }), true);
+            }), false);
     }
 
     void ScoreEditor::setSelectionScoreVoice (int voice)
@@ -1981,11 +1983,14 @@ namespace dishsoap
 
         if (loopOn)
         {
-            const float left = xForQuarter (loopStartQuarter);
+            const float left = juce::jmax (leftMargin, xForQuarter (loopStartQuarter));
             const float right = xForQuarter (loopEndQuarter);
-            graphics.setColour (c::accent.withAlpha (0.08f));
-            graphics.fillRect (Rectangle<float> (left, rulerHeight,
-                juce::jmax (0.0f, right - left), (float) getHeight() - rulerHeight));
+            if (right > left)
+            {
+                graphics.setColour (c::accent.withAlpha (0.08f));
+                graphics.fillRect (Rectangle<float> (left, rulerHeight,
+                    right - left, (float) getHeight() - rulerHeight));
+            }
         }
 
         drawStaff (graphics, notation::Clef::treble, geom.trebleTop, geom.trebleBottom);
@@ -2121,8 +2126,10 @@ namespace dishsoap
 
         if (playheadQuarter >= 0.0)
         {
-            theme::chrome::playhead (graphics, xForQuarter (playheadQuarter),
-                                     rulerHeight, (float) getHeight());
+            const float px = xForQuarter (playheadQuarter);
+            if (px >= leftMargin && px <= (float) getWidth())
+                theme::chrome::playhead (graphics, px,
+                                         rulerHeight, (float) getHeight());
         }
 
         if (! midiSource.isValid())
@@ -2488,6 +2495,12 @@ namespace dishsoap
 
     void ScoreEditor::valueTreeChildRemoved (ValueTree&, ValueTree& child, int)
     {
+        if ((clip.isValid() && (child == clip || ! clip.isAChildOf (model.state)))
+            || (midiSource.isValid() && (child == midiSource || ! midiSource.isAChildOf (model.state))))
+        {
+            setClip ({});
+            return;
+        }
         voiceAssignmentDirty = true;
         for (int i = selection.size(); --i >= 0;)
             if (selection.getReference (i) == child

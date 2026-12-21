@@ -235,12 +235,13 @@ namespace dishsoap
 
     int PianoRollEditor::noteForY (float y) const
     {
+        const int offsetRow = (int) std::floor ((y - topRulerH) / noteHeight);
         if (folded())
         {
-            const int row = (int) ((y - topRulerH) / noteHeight) + foldOffset();
+            const int row = offsetRow + foldOffset();
             return foldPitches[(size_t) jlimit (0, (int) foldPitches.size() - 1, row)];
         }
-        return jlimit (0, 127, topNote - (int) ((y - topRulerH) / noteHeight));
+        return jlimit (0, 127, topNote - offsetRow);
     }
 
     int PianoRollEditor::visibleNoteRows() const
@@ -1870,6 +1871,7 @@ namespace dishsoap
             model.undo.beginNewTransaction ("Velocity");
             dragMode = Drag::velLane;
             lastLanePos = e.position;
+            velLaneSwept = false;
             velocityTipPos = e.position;
             lastLaneVelocity = laneVelocityAt (e.position.y);
             if (auto note = noteAtX (e.position.x); note.isValid())
@@ -2705,17 +2707,22 @@ namespace dishsoap
                 const float x0 = lastLanePos.x, y0 = lastLanePos.y;
                 const float x1 = e.position.x,  y1 = e.position.y;
                 const float lo = jmin (x0, x1), hi = jmax (x0, x1);
+                if (std::abs (x1 - dragAnchor.x) > 4.0f)
+                    velLaneSwept = true;
                 for (auto n : editableNotes())
                 {
                     const float bx = xForTime (editorStartForNote (n));
                     if (bx < lo || bx > hi) continue;
+                    if (n != dragNote)
+                        velLaneSwept = true;
                     const float t = std::abs (x1 - x0) > 0.5f
                                         ? jlimit (0.0f, 1.0f, (bx - x0) / (x1 - x0)) : 1.0f;
                     setVelocityFromLane (n, y0 + (y1 - y0) * t);
                 }
                 // A pure vertical drag has a degenerate sweep; the grabbed note
-                // still follows the cursor directly.
-                if (dragNote.isValid())
+                // still follows the cursor directly until the pointer sweeps
+                // horizontally onto other notes.
+                if (dragNote.isValid() && ! velLaneSwept)
                     setVelocityFromLane (dragNote, e.position.y);
                 lastLanePos = e.position;
                 velocityTipPos = e.position;

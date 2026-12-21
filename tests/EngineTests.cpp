@@ -7040,3 +7040,917 @@ TEST_CASE ("A new Dish Soap plug-in starts on the program it reports", "[plugins
     CHECK_FALSE (PluginHost::startOnReportedProgram (foreign, description ("Acme")));
     CHECK (threshold (foreign) == Approx (-18.0f));
 }
+
+TEST_CASE ("StreamedAudioFile safely serves concurrent readers across page evictions and prefetches evicted pages",
+           "[io][stream][safety]")
+{
+    constexpr int page = 32768;
+    constexpr int pageCount = 24;
+    juce::AudioBuffer<float> source (1, page * pageCount);
+    for (int p = 0; p < pageCount; ++p)
+    {
+        const float value = 0.02f * (float) (p + 1);
+        for (int i = 0; i < page; ++i)
+            source.setSample (0, p * page + i, value);
+    }
+
+    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                    .getNonexistentChildFile ("dishsoap-stream-concurrent", ".wav");
+    REQUIRE (writeWav24 (source, kRate, file));
+
+    SampleCache::Config config;
+    config.maxResidentBytes = 1;
+    config.maxResidentSeconds = 0.001;
+    // 8 slots (2 sets x 4 ways): pages 0, 2, 4, 6, 8, 10 all collide in set 0,
+    // forcing frequent evictions while multiple reader threads access the cache.
+    config.streamCacheBytes = 8LL * page * (int) sizeof (float);
+    SampleCache cache (config);
+    auto streamed = cache.getOrLoad ("concurrent-stream", file);
+    REQUIRE (streamed != nullptr);
+    REQUIRE (streamed->isStreamed());
+
+    // 1. Evict page 0 by loading 4 other pages in set 0 (pages 2, 4, 6, 8),
+    //    then prefetch page 0 via requestReadAhead (page 1 -> page 2, or
+    //    specifically requestReadAhead(0, 4) where page 0 is urgent and page 2
+    //    is requested via requestPage after eviction).
+    for (int p : { 2, 4, 6, 8, 10 })
+        REQUIRE (streamed->waitForRange ((juce::int64) p * page + 100, 16, 2000));
+    // Page 2 was evicted by page 10 (different wanted[] slot: 2 % 8 != 10 % 8).
+    // Requesting read-ahead from page 1 must re-enqueue page 2 via requestPage.
+    streamed->requestReadAhead ((juce::int64) 1 * page, 4);
+    REQUIRE (streamed->waitForRange ((juce::int64) 2 * page + 100, 16, 2000));
+    CHECK (streamed->sampleAt (0, (juce::int64) 2 * page + 100) == Approx (0.06f).margin (2.0e-4f));
+
+    // 2. Concurrent readers across 4 threads while evictions run continuously.
+    std::atomic<bool> stop { false };
+    std::atomic<bool> badValue { false };
+    std::vector<std::thread> readers;
+    for (int t = 0; t < 4; ++t)
+    {
+        readers.emplace_back ([&, t]
+        {
+            float scratch[256] {};
+            for (int iter = 0; iter < 400 && ! stop.load (std::memory_order_relaxed); ++iter)
+            {
+                const int p = (iter * 2 + t * 4) % pageCount;
+                const auto pos = (juce::int64) p * page + 512;
+                streamed->requestReadAhead (pos, 2);
+                streamed->copySamplesAt (0, pos, 256, scratch);
+                const float expected = 0.02f * (float) (p + 1);
+                for (float v : scratch)
+                    if (v != 0.0f && std::abs (v - expected) > 5.0e-3f)
+                        badValue.store (true, std::memory_order_relaxed);
+            }
+        });
+    }
+    for (auto& th : readers) th.join();
+    CHECK_FALSE (badValue.load());
+
+    file.deleteFile();
+}
+
+TEST_CASE ("Parallel track rendering acquires LauncherState once per block without racing",
+           "[engine][launcher][safety]")
+{
+    PlaybackEngine engine;
+    engine.prepare (kRate, kBlock);
+
+    auto state = std::make_unique<EngineState>();
+    for (int t = 0; t < 4; ++t)
+    {
+        TrackVoice track;
+        track.isMidi = true;
+        track.audible = true;
+        track.outputIndex = -1;
+        state->tracks.push_back (std::move (track));
+        state->renderOrder.push_back (t);
+    }
+    state->renderLevels.push_back ({ 0, 1, 2, 3 });
+    engine.setState (std::move (state));
+    engine.play();
+
+    std::atomic<bool> done { false };
+    std::thread publisher ([&]
+    {
+        for (int i = 0; i < 60 && ! done.load (std::memory_order_relaxed); ++i)
+        {
+            auto ls = std::make_unique<LauncherState>();
+            ls->tracks.resize (4);
+            engine.setLauncherState (std::move (ls));
+            engine.collectGarbage();
+            juce::Thread::sleep (1);
+        }
+    });
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    for (int b = 0; b < 80; ++b)
+        engine.process (block);
+
+    done.store (true, std::memory_order_relaxed);
+    publisher.join();
+    engine.collectGarbage();
+    CHECK (block.getMagnitude (0, 0, kBlock) == Approx (0.0f));
+}
+
+namespace
+{
+    // Records every MIDI event (with absolute sample timestamp) and processBlock
+    // invocation count, while optionally outputting constant DC when any note is
+    // sounding (useful for trim / polarity / HPF / follower / bypass tests).
+    class EventTraceInstrument final : public juce::AudioProcessor
+    {
+    public:
+        struct Event { juce::int64 sample = 0; bool isOn = false; int ch = 1; int note = 0; };
+
+        explicit EventTraceInstrument (bool acceptsMidiIn = true, float dcLevel = 0.0f)
+            : AudioProcessor (BusesProperties()
+                                  .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                                  .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+              midiAccepted (acceptsMidiIn),
+              dc (dcLevel)
+        {}
+
+        const juce::String getName() const override { return "EventTrace"; }
+        void prepareToPlay (double, int) override {}
+        void releaseResources() override {}
+        bool acceptsMidi() const override { return midiAccepted; }
+        bool producesMidi() const override { return false; }
+        double getTailLengthSeconds() const override { return 0.0; }
+        int getNumPrograms() override { return 1; }
+        int getCurrentProgram() override { return 0; }
+        void setCurrentProgram (int) override {}
+        const juce::String getProgramName (int) override { return {}; }
+        void changeProgramName (int, const juce::String&) override {}
+        void getStateInformation (juce::MemoryBlock&) override {}
+        void setStateInformation (const void*, int) override {}
+        juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+        bool hasEditor() const override { return false; }
+
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
+        {
+            ++processCalls;
+            for (const auto meta : midi)
+            {
+                const auto msg = meta.getMessage();
+                const auto absSample = totalSamples + meta.samplePosition;
+                if (msg.isNoteOn())
+                {
+                    events.push_back ({ absSample, true, msg.getChannel(), msg.getNoteNumber() });
+                    sounding.insert ((msg.getChannel() << 8) | msg.getNoteNumber());
+                }
+                else if (msg.isNoteOff())
+                {
+                    events.push_back ({ absSample, false, msg.getChannel(), msg.getNoteNumber() });
+                    sounding.erase ((msg.getChannel() << 8) | msg.getNoteNumber());
+                }
+                else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+                {
+                    sounding.clear();
+                }
+            }
+            if (dc != 0.0f)
+            {
+                for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                    juce::FloatVectorOperations::fill (buffer.getWritePointer (ch),
+                                                       dc, buffer.getNumSamples());
+            }
+            totalSamples += buffer.getNumSamples();
+        }
+
+        bool midiAccepted = true;
+        float dc = 0.0f;
+        int processCalls = 0;
+        juce::int64 totalSamples = 0;
+        std::vector<Event> events;
+        std::set<int> sounding;
+    };
+
+    // Records the first sample index where main input and sidechain input are non-zero.
+    class SidechainAlignProbe final : public juce::AudioProcessor
+    {
+    public:
+        SidechainAlignProbe()
+            : AudioProcessor (BusesProperties()
+                                  .withInput  ("Input",     juce::AudioChannelSet::stereo(), true)
+                                  .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), true)
+                                  .withOutput ("Output",    juce::AudioChannelSet::stereo(), true))
+        {}
+
+        const juce::String getName() const override { return "SidechainAlign"; }
+        void prepareToPlay (double, int) override {}
+        void releaseResources() override {}
+        bool acceptsMidi() const override { return false; }
+        bool producesMidi() const override { return false; }
+        double getTailLengthSeconds() const override { return 0.0; }
+        int getNumPrograms() override { return 1; }
+        int getCurrentProgram() override { return 0; }
+        void setCurrentProgram (int) override {}
+        const juce::String getProgramName (int) override { return {}; }
+        void changeProgramName (int, const juce::String&) override {}
+        void getStateInformation (juce::MemoryBlock&) override {}
+        void setStateInformation (const void*, int) override {}
+        juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+        bool hasEditor() const override { return false; }
+
+        void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
+        {
+            const int n = buffer.getNumSamples();
+            for (int i = 0; i < n; ++i)
+            {
+                if (firstMainSample < 0 && std::abs (buffer.getSample (0, i)) > 0.1f)
+                    firstMainSample = totalSamples + i;
+                if (firstKeySample < 0 && buffer.getNumChannels() >= 4
+                    && std::abs (buffer.getSample (2, i)) > 0.1f)
+                    firstKeySample = totalSamples + i;
+            }
+            totalSamples += n;
+        }
+
+        juce::int64 totalSamples = 0;
+        juce::int64 firstMainSample = -1;
+        juce::int64 firstKeySample = -1;
+    };
+}
+
+TEST_CASE ("Back-to-back legato and overlapping same-pitch notes emit NoteOff before NoteOn",
+           "[engine][midi][legato]")
+{
+    SECTION ("back-to-back touching notes across a block boundary")
+    {
+        auto inst = std::make_shared<EventTraceInstrument>();
+        PlaybackEngine engine;
+        engine.prepare (kRate, kBlock);
+
+        const double boundarySec = (double) (2 * kBlock) / kRate;
+        auto state = std::make_unique<EngineState>();
+        TrackVoice track;
+        track.isMidi = true;
+        track.audible = true;
+        track.notes.push_back ({ 0.0, boundarySec, 60, 0.9f, 1 });
+        track.notes.push_back ({ boundarySec, boundarySec, 60, 0.9f, 1 });
+        PluginSlot slot;
+        slot.instance = inst;
+        slot.stage = PluginStage::instrument;
+        track.plugins.push_back (std::move (slot));
+        state->tracks.push_back (std::move (track));
+        state->renderOrder = { 0 };
+        engine.setState (std::move (state));
+        engine.play();
+
+        juce::AudioBuffer<float> block (2, kBlock);
+        for (int b = 0; b < 3; ++b)
+            engine.process (block);
+
+        // At boundarySec (sample 2*kBlock), Note 1's NoteOff must precede Note 2's NoteOn,
+        // and Note 2 must still be sounding on block 2.
+        REQUIRE (inst->events.size() == 3);
+        CHECK (inst->events[0].isOn);
+        CHECK (inst->events[0].sample == 0);
+        CHECK_FALSE (inst->events[1].isOn);
+        CHECK (inst->events[1].sample == 2 * kBlock);
+        CHECK (inst->events[2].isOn);
+        CHECK (inst->events[2].sample == 2 * kBlock);
+        CHECK (inst->sounding.size() == 1);
+
+        // Block 4 ends Note 2 cleanly.
+        for (int b = 0; b < 2; ++b)
+            engine.process (block);
+        CHECK (inst->sounding.empty());
+    }
+
+    SECTION ("overlapping same-pitch notes do not let Note 1's end kill Note 2")
+    {
+        auto inst = std::make_shared<EventTraceInstrument>();
+        PlaybackEngine engine;
+        engine.prepare (kRate, kBlock);
+
+        auto state = std::make_unique<EngineState>();
+        TrackVoice track;
+        track.isMidi = true;
+        track.audible = true;
+        // Note 1: [0, 3 blocks), Note 2: [1 block, 5 blocks)
+        track.notes.push_back ({ 0.0, (double) (3 * kBlock) / kRate, 64, 0.9f, 1 });
+        track.notes.push_back ({ (double) kBlock / kRate, (double) (4 * kBlock) / kRate, 64, 0.9f, 1 });
+        PluginSlot slot;
+        slot.instance = inst;
+        slot.stage = PluginStage::instrument;
+        track.plugins.push_back (std::move (slot));
+        state->tracks.push_back (std::move (track));
+        state->renderOrder = { 0 };
+        engine.setState (std::move (state));
+        engine.play();
+
+        juce::AudioBuffer<float> block (2, kBlock);
+        // Render through 4 blocks (past Note 1's original end at block 3, before Note 2's end at block 5).
+        for (int b = 0; b < 4; ++b)
+            engine.process (block);
+
+        REQUIRE (inst->events.size() == 3);
+        CHECK_FALSE (inst->events[1].isOn);
+        CHECK (inst->events[1].sample == kBlock);
+        CHECK (inst->events[2].isOn);
+        CHECK (inst->events[2].sample == kBlock);
+        CHECK (inst->sounding.size() == 1);   // Note 2 survived past block 3!
+
+        // Block 5 ends Note 2 cleanly.
+        for (int b = 0; b < 2; ++b)
+            engine.process (block);
+        CHECK (inst->sounding.empty());
+    }
+}
+
+TEST_CASE ("Launcher MIDI Beat-1 notes survive takeover and release on stop",
+           "[engine][launcher][midi]")
+{
+    auto inst = std::make_shared<EventTraceInstrument>();
+    PlaybackEngine engine;
+    engine.prepare (kRate, kBlock);
+
+    auto state = std::make_unique<EngineState>();
+    TrackVoice track;
+    track.isMidi = true;
+    track.audible = true;
+    PluginSlot slot;
+    slot.instance = inst;
+    slot.stage = PluginStage::instrument;
+    track.plugins.push_back (std::move (slot));
+    state->tracks.push_back (std::move (track));
+    state->renderOrder = { 0 };
+    engine.setState (std::move (state));
+
+    auto ls = std::make_unique<LauncherState>();
+    ls->tracks.resize (1);
+    LauncherSlotVoice clip;
+    clip.scene = 0;
+    clip.loopSeconds = 2.0;
+    clip.notes.push_back ({ 0.0, 1.0, 60, 0.9f, 1 });
+    ls->tracks[0].push_back (clip);
+    engine.setLauncherState (std::move (ls));
+
+    engine.setLaunchQuantum (2);   // instant
+    engine.play();
+    engine.launchSlot (0, 0);
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.process (block);        // Block 0: launches & emits Beat-1 noteOn
+    REQUIRE (inst->sounding.size() == 1);
+    engine.process (block);        // Block 1: must NOT kill Beat-1 note on session takeover!
+    CHECK (inst->sounding.size() == 1);
+
+    // Stopping the launcher scene releases the held MIDI note cleanly.
+    engine.stopAllLauncher();
+    engine.process (block);
+    CHECK (inst->sounding.empty());
+}
+
+TEST_CASE ("Quantized MIDI notes never drop or double-trigger across IEEE-754 block boundaries",
+           "[engine][midi][timing]")
+{
+    auto inst = std::make_shared<EventTraceInstrument>();
+    PlaybackEngine engine;
+    engine.prepare (kRate, kBlock);
+
+    auto state = std::make_unique<EngineState>();
+    TrackVoice track;
+    track.isMidi = true;
+    track.audible = true;
+    // 100 BPM sixteenth notes at 48 kHz / 512 samples exercise exact/near block boundaries.
+    const double stepSec = 60.0 / 100.0 / 4.0;
+    constexpr int numNotes = 128;
+    for (int i = 0; i < numNotes; ++i)
+        track.notes.push_back ({ i * stepSec, stepSec * 0.5, 60 + (i % 12), 0.8f, 1 });
+    PluginSlot slot;
+    slot.instance = inst;
+    slot.stage = PluginStage::instrument;
+    track.plugins.push_back (std::move (slot));
+    state->tracks.push_back (std::move (track));
+    state->renderOrder = { 0 };
+    engine.setState (std::move (state));
+    engine.play();
+
+    const int blocks = (int) std::ceil ((numNotes * stepSec + 0.1) * kRate / kBlock);
+    juce::AudioBuffer<float> block (2, kBlock);
+    for (int b = 0; b < blocks; ++b)
+        engine.process (block);
+
+    int noteOns = 0, noteOffs = 0;
+    for (const auto& e : inst->events)
+        if (e.isOn) ++noteOns; else ++noteOffs;
+    CHECK (noteOns == numNotes);
+    CHECK (noteOffs == numNotes);
+}
+
+TEST_CASE ("Track input trim, polarity, HPF and follower apply to hosted-instrument MIDI tracks",
+           "[engine][midi][input-stage]")
+{
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+
+    auto makeInstState = [] (float trimDb, bool invertPol, float hpHz, bool withFollower)
+    {
+        auto state = std::make_unique<EngineState>();
+        TrackVoice track;
+        track.isMidi = true;
+        track.audible = true;
+        track.trimDb = trimDb;
+        track.invertPol = invertPol;
+        track.hpHz = hpHz;
+        track.pan = 0.0f;
+        if (withFollower)
+        {
+            Modulator mod;
+            mod.source = dsp::TrackModSource::follower;
+            mod.bipolar = false;
+            mod.attackMs = 1.0f;
+            mod.releaseMs = 100.0f;
+            mod.routes.push_back ({ ModRoute::Dest::trackGain, -1, -1, -1.0f, 0.0f });
+            track.modulators.push_back (std::move (mod));
+        }
+        PluginSlot slot;
+        slot.instance = std::make_shared<EventTraceInstrument> (true, 0.5f);
+        slot.stage = PluginStage::instrument;
+        track.plugins.push_back (std::move (slot));
+        state->tracks.push_back (std::move (track));
+        state->renderOrder = { 0 };
+        return state;
+    };
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.setState (makeInstState (0.0f, false, 0.0f, false));
+    engine.play();
+    engine.process (block);
+    const float baseline = block.getSample (0, kBlock - 1);
+    REQUIRE (baseline > 0.3f);
+
+    // Trim (-6 dB) + Polarity invert flips sign and halves amplitude.
+    engine.setState (makeInstState (-6.0206f, true, 0.0f, false));
+    for (int i = 0; i < 4; ++i) engine.process (block);
+    CHECK (block.getSample (0, kBlock - 1) == Approx (-baseline * 0.5f).margin (0.03f));
+
+    // Input HPF blocks DC from the hosted instrument.
+    engine.setState (makeInstState (0.0f, false, 200.0f, false));
+    for (int i = 0; i < 20; ++i) engine.process (block);
+    CHECK (std::abs (block.getSample (0, kBlock - 1)) < 0.02f);
+
+    // Envelope follower reacts to the hosted instrument's audio and ducks track gain.
+    engine.setState (makeInstState (0.0f, false, 0.0f, true));
+    for (int i = 0; i < 12; ++i) engine.process (block);
+    CHECK (block.getSample (0, kBlock - 1) < baseline * 0.65f);
+}
+
+TEST_CASE ("External sidechain key aligns without PDC offset when tracks carry PDC delay",
+           "[engine][sidechain][pdc]")
+{
+    auto probe = std::make_shared<SidechainAlignProbe>();
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+
+    auto makeImpulse = [] (int atSample)
+    {
+        auto s = std::make_shared<LoadedSample>();
+        s->sampleRate = kRate;
+        s->buffer.setSize (2, (int) kRate);
+        s->buffer.clear();
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 8; ++i)
+                s->buffer.setSample (ch, atSample + i, 1.0f);
+        return s;
+    };
+
+    constexpr int pulseAt = 120;
+    auto pulse = makeImpulse (pulseAt);
+    auto state = std::make_unique<EngineState>();
+
+    // Track 0: sidechain key source with 256 samples of PDC delay.
+    TrackVoice keyTrack;
+    keyTrack.audible = true;
+    keyTrack.pdcDelaySamples = 256;
+    {
+        ClipVoice cv;
+        cv.sample = pulse;
+        cv.startSeconds = 0.0;
+        cv.lengthSeconds = 0.5;
+        keyTrack.clips.push_back (std::move (cv));
+    }
+    state->tracks.push_back (std::move (keyTrack));
+
+    // Track 1: target track with matching 256 samples of PDC delay and a sidechained plugin.
+    TrackVoice targetTrack;
+    targetTrack.audible = true;
+    targetTrack.pdcDelaySamples = 256;
+    {
+        ClipVoice cv;
+        cv.sample = pulse;
+        cv.startSeconds = 0.0;
+        cv.lengthSeconds = 0.5;
+        targetTrack.clips.push_back (std::move (cv));
+    }
+    PluginSlot sc;
+    sc.instance = probe;
+    sc.stage = PluginStage::audiofx;
+    sc.sidechainSourceIndex = 0;
+    sc.sidechainChannels = 2;
+    sc.pluginBufferChannels = 4;
+    targetTrack.plugins.push_back (std::move (sc));
+    state->tracks.push_back (std::move (targetTrack));
+    state->renderOrder = { 0, 1 };
+
+    engine.setState (std::move (state));
+    engine.play();
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    for (int b = 0; b < 3; ++b)
+        engine.process (block);
+
+    REQUIRE (probe->firstMainSample == pulseAt);
+    CHECK (probe->firstKeySample == probe->firstMainSample);
+}
+
+TEST_CASE ("Bypassed hosted instrument stays silent instead of falling back to SimpleSynth",
+           "[engine][plugins][midi][bypass]")
+{
+    auto inst = std::make_shared<EventTraceInstrument> (true, 0.0f);
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+
+    auto state = std::make_unique<EngineState>();
+    TrackVoice track;
+    track.isMidi = true;
+    track.audible = true;
+    track.notes.push_back ({ 0.0, 1.0, 60, 1.0f, 1 });
+    PluginSlot slot;
+    slot.instance = inst;
+    slot.stage = PluginStage::instrument;
+    slot.bypassed = true;
+    track.plugins.push_back (std::move (slot));
+    state->tracks.push_back (std::move (track));
+    state->renderOrder = { 0 };
+    engine.setState (std::move (state));
+    engine.setLiveTargetTrack (0);
+    engine.play();
+    engine.pushLiveMessage (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 110));
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    for (int b = 0; b < 4; ++b)
+    {
+        engine.process (block);
+        CHECK (peakOf (block) <= 0.0f);
+    }
+}
+
+TEST_CASE ("MIDI-accepting audiofx on an audio track receives live MIDI and releases on stop and bypass",
+           "[engine][plugins][fxmidi]")
+{
+    auto vocoder = std::make_shared<EventTraceInstrument> (true, 0.0f);
+    PlaybackEngine engine;
+    engine.prepare (kRate, kBlock);
+
+    auto makeState = [&] (bool bypassed)
+    {
+        auto state = std::make_unique<EngineState>();
+        TrackVoice track;
+        track.isMidi = false;   // audio track!
+        track.audible = true;
+        PluginSlot fx;
+        fx.instance = vocoder;
+        fx.stage = PluginStage::audiofx;
+        fx.bypassed = bypassed;
+        track.plugins.push_back (std::move (fx));
+        state->tracks.push_back (std::move (track));
+        state->renderOrder = { 0 };
+        return state;
+    };
+
+    engine.setState (makeState (false));
+    engine.setLiveTargetTrack (0);
+    engine.play();
+    engine.pushLiveMessage (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.process (block);
+    CHECK (vocoder->sounding.size() == 1);
+
+    // Bypass releases the held note in the MIDI-accepting audiofx.
+    engine.setState (makeState (true));
+    engine.process (block);
+    CHECK (vocoder->sounding.empty());
+
+    // Re-enable, hold a note, then Stop releases it too.
+    engine.setState (makeState (false));
+    engine.pushLiveMessage (juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100));
+    engine.process (block);
+    REQUIRE (vocoder->sounding.size() == 1);
+    engine.stop();
+    engine.process (block);
+    CHECK (vocoder->sounding.empty());
+}
+
+TEST_CASE ("Offline render suppresses PFL, metronome, browser preview and active launcher clips",
+           "[engine][export][offline]")
+{
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+
+    auto state = std::make_unique<EngineState>();
+    // Track 0: silent arrangement, PFL enabled (would normally replace mix or leak!).
+    TrackVoice t0;
+    t0.audible = false;
+    t0.pfl = true;
+    {
+        ClipVoice cv;
+        cv.sample = makeDc (1.0, 0.9f);
+        cv.startSeconds = 0.0;
+        cv.lengthSeconds = 1.0;
+        t0.clips.push_back (std::move (cv));
+    }
+    state->tracks.push_back (std::move (t0));
+    // Track 1: silent arrangement, but has an active launcher clip.
+    TrackVoice t1;
+    t1.audible = true;
+    state->tracks.push_back (std::move (t1));
+    state->renderOrder = { 0, 1 };
+    engine.setState (std::move (state));
+
+    auto ls = std::make_unique<LauncherState>();
+    ls->tracks.resize (2);
+    LauncherSlotVoice lslot;
+    lslot.scene = 0;
+    lslot.sample = makeDc (1.0, 0.8f);
+    lslot.loopSeconds = 1.0;
+    ls->tracks[1].push_back (lslot);
+    engine.setLauncherState (std::move (ls));
+
+    // Turn on metronome, preview sample, and launch the session clip in live playback.
+    engine.setMetronome (true);
+    engine.startPreview (makeDc (1.0, 0.7f));
+    engine.setLaunchQuantum (2);
+    engine.play();
+    engine.launchSlot (1, 0);
+    juce::AudioBuffer<float> liveBlock (2, kBlock);
+    engine.process (liveBlock);
+    REQUIRE (peakOf (liveBlock) > 0.2f);
+
+    // Offline render must produce pure silence (arrangement is silent on both audible tracks).
+    const auto offlineMix = renderProject (engine, kRate, kBlock, 0.25, false);
+    CHECK (peakOf (offlineMix) <= 0.0f);
+}
+
+TEST_CASE ("Stop and offline pass start call processBlock once per block on hosted instruments",
+           "[engine][plugins][midi]")
+{
+    auto inst = std::make_shared<EventTraceInstrument>();
+    PlaybackEngine engine;
+    engine.prepare (kRate, kBlock);
+
+    auto state = std::make_unique<EngineState>();
+    TrackVoice track;
+    track.isMidi = true;
+    track.audible = true;
+    track.notes.push_back ({ 0.0, 2.0, 60, 0.8f, 1 });
+    PluginSlot slot;
+    slot.instance = inst;
+    slot.stage = PluginStage::instrument;
+    track.plugins.push_back (std::move (slot));
+    state->tracks.push_back (std::move (track));
+    state->renderOrder = { 0 };
+    engine.setState (std::move (state));
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.play();
+    engine.process (block);
+    CHECK (inst->processCalls == 1);
+
+    engine.stop();
+    engine.process (block);
+    CHECK (inst->processCalls == 2);   // single processBlock on stop edge!
+    CHECK (inst->sounding.empty());
+
+    inst->processCalls = 0;
+    engine.beginOfflineRender();
+    engine.seekSeconds (0.0);
+    engine.play();
+    engine.process (block);
+    engine.endOfflineRender();
+    CHECK (inst->processCalls == 1);   // single processBlock on offline pass start!
+}
+
+TEST_CASE ("SimpleSynth allNotesOff clears sustain pedal so notes do not stick after stop",
+           "[engine][synth][sustain]")
+{
+    SimpleSynth synth;
+    synth.prepare (kRate);
+    synth.handleController (juce::MidiMessage::controllerEvent (1, 64, 127));
+    synth.noteOn (60, 0.9f, -1, 0, 1);
+    synth.allNotesOff();
+
+    // After allNotesOff(), sustain must be off: a new note that gets noteOff must release.
+    synth.noteOn (62, 0.9f, -1, 0, 1);
+    synth.noteOff (62, 1);
+
+    juce::AudioBuffer<float> buf (2, kBlock);
+    for (int i = 0; i < 40; ++i)
+    {
+        buf.clear();
+        synth.render (buf, kBlock);
+    }
+    CHECK (peakOf (buf) < 1.0e-4f);
+}
+
+TEST_CASE ("Count-in clamps to bar boundary without firing Bar-1 downbeat click early",
+           "[engine][metronome][countin]")
+{
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.setBpm (120.0);   // 1 bar (4/4) = 2.0 s = 96000 samples (not a multiple of 512)
+    engine.setTimeSig (4, 4);
+    engine.setMetronome (true);
+    engine.prepare (kRate, kBlock);
+    engine.setState (std::make_unique<EngineState>());
+    engine.setCountInBars (1);
+    engine.requestCountIn();
+    engine.play();
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    int countInBlocks = 0;
+    while (engine.isCountingIn() && countInBlocks < 400)
+    {
+        engine.process (block);
+        ++countInBlocks;
+    }
+    REQUIRE_FALSE (engine.isCountingIn());
+    // 96000 / 512 = 187.5 -> 188 blocks; the trailing 256 samples of block 188 must be silent
+    // (no early bar-1 downbeat click at sample 256).
+    CHECK (block.getMagnitude (0, 256, kBlock - 256) <= 1.0e-6f);
+
+    // Very first playback block at playhead 0 must fire the bar-1 downbeat click.
+    engine.process (block);
+    CHECK (peakOf (block) > 0.05f);
+}
+
+TEST_CASE ("Re-auditioning the same cached preview sample restarts playback from sample 0",
+           "[engine][preview]")
+{
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+    engine.setState (std::make_unique<EngineState>());
+
+    auto sample = makeDc (0.01, 0.8f);   // 480 samples (< 1 block)
+    engine.startPreview (sample);
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.process (block);
+    REQUIRE (peakOf (block) > 0.1f);
+
+    engine.process (block);
+    REQUIRE (peakOf (block) <= 0.0f);    // finished playing
+
+    // Re-publish the exact same shared_ptr<LoadedSample> -> must restart from 0.
+    engine.startPreview (sample);
+    engine.process (block);
+    CHECK (peakOf (block) > 0.1f);
+}
+
+TEST_CASE ("Muting a VCA or automating VCA mute silences its member tracks",
+           "[engine][vca][mute]")
+{
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+
+    auto makeVcaState = [] (bool vcaAudible, bool vcaAutoMuted)
+    {
+        auto state = std::make_unique<EngineState>();
+        TrackVoice member;
+        member.audible = true;
+        member.vcaIndex = 1;
+        {
+            ClipVoice cv;
+            cv.sample = makeDc (1.0, 0.8f);
+            cv.startSeconds = 0.0;
+            cv.lengthSeconds = 1.0;
+            member.clips.push_back (std::move (cv));
+        }
+        state->tracks.push_back (std::move (member));
+
+        TrackVoice vca;
+        vca.isVca = true;
+        vca.audible = vcaAudible;
+        if (vcaAutoMuted)
+            vca.muteAuto.push_back ({ 0.0, 1.0f });
+        state->tracks.push_back (std::move (vca));
+        state->renderOrder = { 0 };
+        return state;
+    };
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.setState (makeVcaState (true, false));
+    engine.play();
+    for (int i = 0; i < 4; ++i) engine.process (block);
+    REQUIRE (peakOf (block) > 0.4f);
+
+    // Static VCA mute silences member.
+    engine.setState (makeVcaState (false, false));
+    for (int i = 0; i < 12; ++i) engine.process (block);
+    CHECK (peakOf (block) < 1.0e-4f);
+
+    // Automated VCA mute silences member even when vca.audible is true.
+    engine.setState (makeVcaState (true, true));
+    for (int i = 0; i < 12; ++i) engine.process (block);
+    CHECK (peakOf (block) < 1.0e-4f);
+}
+
+TEST_CASE ("captureInput honours a pending seek before process() runs",
+           "[engine][record][seek]")
+{
+    PlaybackEngine engine;
+    engine.prepare (kRate, kBlock);
+    engine.setState (std::make_unique<EngineState>());
+    engine.setPunch (true, 1.0, 2.0);
+    engine.seekSeconds (1.25);   // pending seek — process() has NOT run yet!
+    engine.startRecording();
+
+    juce::AudioBuffer<float> input (2, kBlock);
+    input.clear();
+    engine.captureInput (input);
+
+    CHECK (engine.isRecordCaptureActive());
+    CHECK (engine.getRecordStartSeconds() == Approx (1.25).margin (1.0e-5));
+}
+
+TEST_CASE ("16-bit FLAC export honours dither off vs on", "[export][flac][dither]")
+{
+    juce::AudioBuffer<float> silent (2, 1024);
+    silent.clear();
+    const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory);
+    const auto noDitherFile = tmp.getNonexistentChildFile ("dishsoap-flac-nodither", ".flac");
+    const auto ditherFile   = tmp.getNonexistentChildFile ("dishsoap-flac-dither", ".flac");
+
+    REQUIRE (writeFlac (silent, kRate, noDitherFile, 16, {}, 0));
+    REQUIRE (writeFlac (silent, kRate, ditherFile,   16, {}, 1));
+
+    juce::FlacAudioFormat flac;
+    auto readPeak = [&] (const juce::File& f) -> float
+    {
+        std::unique_ptr<juce::AudioFormatReader> r (flac.createReaderFor (new juce::FileInputStream (f), true));
+        REQUIRE (r != nullptr);
+        juce::AudioBuffer<float> out (2, (int) r->lengthInSamples);
+        r->read (&out, 0, out.getNumSamples(), 0, true, true);
+        return peakOf (out);
+    };
+    CHECK (readPeak (noDitherFile) == Approx (0.0f));
+    CHECK (readPeak (ditherFile) > 0.0f);
+
+    noDitherFile.deleteFile();
+    ditherFile.deleteFile();
+}
+
+TEST_CASE ("Direct-tap stem render trims cumulative tap latency so bus stems start aligned",
+           "[engine][export][stems][latency]")
+{
+    // A 1-second clip with an impulse at sample 0, routed into a bus with 256 samples of captureLatencySamples
+    // (simulated via PDC delay of 256 samples on the bus).
+    auto impulse = std::make_shared<LoadedSample>();
+    impulse->sampleRate = kRate;
+    impulse->buffer.setSize (2, (int) kRate);
+    impulse->buffer.clear();
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < 16; ++i)
+            impulse->buffer.setSample (ch, i, 0.8f);
+
+    auto state = std::make_unique<EngineState>();
+    TrackVoice src;
+    src.audible = true;
+    src.outputIndex = 1;
+    {
+        ClipVoice cv;
+        cv.sample = impulse;
+        cv.startSeconds = 0.0;
+        cv.lengthSeconds = 0.5;
+        src.clips.push_back (std::move (cv));
+    }
+    state->tracks.push_back (std::move (src));
+
+    TrackVoice bus;
+    bus.audible = true;
+    bus.pdcDelaySamples = 256;
+    bus.captureLatencySamples = 256;
+    state->tracks.push_back (std::move (bus));
+    state->renderOrder = { 0, 1 };
+
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+    engine.setExportTrackTap (1, false);
+    engine.setState (std::move (state));
+    REQUIRE (engine.getLastExportTrackTapLatencySamples() == 256);
+
+    const auto stem = renderProject (engine, kRate, kBlock, 0.1, false);
+    // Impulse must land right at sample 0 of the rendered stem (not delayed to sample 256).
+    // Two -3 dB pan-law stages (source + bus) scale 0.8 -> 0.4.
+    CHECK (std::abs (stem.getSample (0, 0)) == Approx (0.4f).margin (0.02f));
+}

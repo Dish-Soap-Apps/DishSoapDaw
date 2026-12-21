@@ -950,9 +950,16 @@ namespace dishsoap
             const double rate = src->sampleRate;
             const auto startInSource = (juce::int64) std::llround (
                 model.clipOffsetSeconds (clip) * rate);
+            const auto warpMap = model.clipWarpMap (clip, sourceTree());
+            const double loopSec = model.clipLoopLengthSeconds (clip);
+            const double clipLen = model.clipLengthSeconds (clip);
+            const double sourceSpan = loopSec > 1.0e-9 && loopSec < clipLen
+                ? juce::jmax (0.0, model.clipSourceOffsetAtOutput (clip, loopSec - 1.0e-6)
+                                       - model.clipOffsetSeconds (clip))
+                : (warpMap.sourceSpanSeconds > 0.0 ? warpMap.sourceSpanSeconds : clipLen);
             const int wanted = (int) juce::jlimit<juce::int64> (
                 0, std::numeric_limits<int>::max(),
-                (juce::int64) std::llround (model.clipLengthSeconds (clip) * rate));
+                (juce::int64) std::llround (sourceSpan * rate));
             const auto buf = src->readRange (startInSource, wanted);
             const int start = 0;
             const int end = buf.getNumSamples();
@@ -1159,8 +1166,16 @@ namespace dishsoap
         {
             if (t == clip && drag == false)   // reflect external edits
             {
-                wave.setMarkers (start01(), end01(), 0.0f, 0.0f, 1.0f);
-                if (property == ids::stretchMode) refresh();
+                if (property == ids::contentRef || property == ids::stretchMode
+                    || property == ids::stretchRatio || property == ids::followTempo
+                    || property == ids::gain || property == ids::name)
+                {
+                    refresh();
+                }
+                else
+                {
+                    wave.setMarkers (start01(), end01(), 0.0f, 0.0f, 1.0f);
+                }
             }
             else if (t.hasType (ids::WarpMarker) || property == ids::warpBpm)
                 refreshWarpOverlay();
@@ -1168,7 +1183,16 @@ namespace dishsoap
         void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child) override
         { if (child.hasType (ids::WarpMarker) || child.hasType (ids::WarpMarkers)) refreshWarpOverlay(); }
         void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int) override
-        { if (child.hasType (ids::WarpMarker) || child.hasType (ids::WarpMarkers)) refreshWarpOverlay(); }
+        {
+            if (clip.isValid() && (child == clip || ! clip.isAChildOf (model.state)))
+            {
+                clip = juce::ValueTree();
+                closeSelf();
+                return;
+            }
+            if (child.hasType (ids::WarpMarker) || child.hasType (ids::WarpMarkers))
+                refreshWarpOverlay();
+        }
 
         ProjectModel& model;
         SampleCache&  samples;

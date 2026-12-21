@@ -330,22 +330,23 @@ namespace dishsoap
             win->addTextEditor ("author", lastAuthor, "Author");
             win->addButton ("Save",   1, juce::KeyPress (juce::KeyPress::returnKey));
             win->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            win->enterModalState (true, juce::ModalCallbackFunction::create ([this, win] (int r)
+            win->enterModalState (true, juce::ModalCallbackFunction::create (
+                [safe = juce::Component::SafePointer<PresetBar> (this), win] (int r)
             {
-                if (r == 1)
+                if (r == 1 && safe != nullptr)
                 {
                     PresetManager::PresetMeta meta;
                     meta.category = win->getTextEditorContents ("category").trim();
                     meta.tags     = win->getTextEditorContents ("tags").trim();
                     meta.author   = win->getTextEditorContents ("author").trim();
-                    lastAuthor    = meta.author;
-                    if (PresetManager::savePreset (instance, win->getTextEditorContents ("name"), meta))
+                    safe->lastAuthor = meta.author;
+                    if (PresetManager::savePreset (safe->instance, win->getTextEditorContents ("name"), meta))
                     {
-                        rebuildList();
-                        showFeedback ("Preset saved", StatusBanner::Tone::success);
+                        safe->rebuildList();
+                        safe->showFeedback ("Preset saved", StatusBanner::Tone::success);
                     }
                     else
-                        showFeedback ("Save failed", StatusBanner::Tone::error);
+                        safe->showFeedback ("Save failed", StatusBanner::Tone::error);
                 }
             }), false);
         }
@@ -357,15 +358,16 @@ namespace dishsoap
                 "*.dishsoappreset");
             chooser->launchAsync (juce::FileBrowserComponent::saveMode
                                   | juce::FileBrowserComponent::canSelectFiles,
-                [this] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<PresetBar> (this)] (const juce::FileChooser& fc)
                 {
+                    if (safe == nullptr) return;
                     auto f = fc.getResult();
                     if (f != juce::File())
                     {
                         const bool ok = PresetManager::exportPreset (
-                            instance, f.withFileExtension ("dishsoappreset"));
-                        showFeedback (ok ? "Preset exported" : "Export failed",
-                                      ok ? StatusBanner::Tone::success : StatusBanner::Tone::error);
+                            safe->instance, f.withFileExtension ("dishsoappreset"));
+                        safe->showFeedback (ok ? "Preset exported" : "Export failed",
+                                            ok ? StatusBanner::Tone::success : StatusBanner::Tone::error);
                     }
                 });
         }
@@ -377,22 +379,23 @@ namespace dishsoap
                 "*.dishsoappreset");
             chooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectFiles,
-                [this] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<PresetBar> (this)] (const juce::FileChooser& fc)
                 {
+                    if (safe == nullptr) return;
                     auto f = fc.getResult();
                     if (f == juce::File())
                         return;
-                    if (PresetManager::loadPreset (instance, f))
+                    if (PresetManager::loadPreset (safe->instance, f))
                     {
-                        if (onStateChanged) onStateChanged();
-                        current = -1;
-                        unlistedPresetLabel = f.getFileNameWithoutExtension();
-                        showFeedback ("Imported " + f.getFileNameWithoutExtension(),
-                                      StatusBanner::Tone::success);
+                        if (safe->onStateChanged) safe->onStateChanged();
+                        safe->current = -1;
+                        safe->unlistedPresetLabel = f.getFileNameWithoutExtension();
+                        safe->showFeedback ("Imported " + f.getFileNameWithoutExtension(),
+                                            StatusBanner::Tone::success);
                     }
                     else
-                        showFeedback (juce::String::fromUTF8 ("Import failed — wrong plugin or invalid file"),
-                                      StatusBanner::Tone::error);
+                        safe->showFeedback (juce::String::fromUTF8 ("Import failed — wrong plugin or invalid file"),
+                                            StatusBanner::Tone::error);
                 });
         }
 

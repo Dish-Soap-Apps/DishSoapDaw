@@ -396,13 +396,14 @@ namespace dishsoap
                 juce::File::getSpecialLocation (juce::File::userHomeDirectory));
             chooser->launchAsync (juce::FileBrowserComponent::openMode
                                   | juce::FileBrowserComponent::canSelectDirectories,
-                [this] (const juce::FileChooser& fc)
+                [safe = juce::Component::SafePointer<PluginManagerPanel> (this)] (const juce::FileChooser& fc)
                 {
+                    if (safe == nullptr) return;
                     auto f = fc.getResult();
                     if (f.isDirectory())
                     {
-                        settings.addScanFolder (f);
-                        refresh();
+                        safe->settings.addScanFolder (f);
+                        safe->refresh();
                     }
                 });
         }

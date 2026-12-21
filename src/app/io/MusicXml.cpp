@@ -572,7 +572,7 @@ namespace dishsoap::musicxml
         std::sort (segments.begin(), segments.end(), [] (const ParsedSegment& a,
                                                           const ParsedSegment& b)
         {
-            if (! juce::approximatelyEqual (a.note.startQuarter, b.note.startQuarter))
+            if (a.note.startQuarter != b.note.startQuarter)
                 return a.note.startQuarter < b.note.startQuarter;
             if (a.voice != b.voice) return a.voice < b.voice;
             if (a.note.midi != b.note.midi) return a.note.midi < b.note.midi;

@@ -171,6 +171,17 @@ namespace dishsoap
         queued.assign  (columns.size(), -1);
         pos.assign     (columns.size(), 0.0f);
 
+        if (columns.empty())
+        {
+            selCol = -1;
+            selRow = -1;
+        }
+        else
+        {
+            if (selCol >= (int) columns.size()) selCol = (int) columns.size() - 1;
+            if (selRow >= numRows)              selRow = numRows - 1;
+        }
+
         grid.setSize ((int) columns.size() * kCellW, numRows * kRowH);
         header.repaint();
         scenes.repaint();
@@ -213,7 +224,11 @@ namespace dishsoap
     bool LauncherPanel::cellForScreen (Point<int> screenPos, const String& sourceType,
                                        String& trackIdOut, int& sceneOut) const
     {
+        if (! viewport.getLocalBounds().contains (viewport.getLocalPoint (nullptr, screenPos)))
+            return false;
         const auto local = grid.getLocalPoint (nullptr, screenPos);
+        if (local.getX() < 0 || local.getY() < 0)
+            return false;
         const int col = local.getX() / kCellW;
         const int row = local.getY() / kRowH;
         if (col < 0 || col >= (int) columns.size() || row < 0 || row >= numRows)
@@ -291,7 +306,8 @@ namespace dishsoap
         if (key == KeyPress::upKey)    { clampSel(); selRow = jmax (0, selRow - 1); revealAndAnnounceSelection(); return true; }
         if (key == KeyPress::downKey)  { clampSel(); selRow = jmin (numRows - 1, selRow + 1); revealAndAnnounceSelection(); return true; }
 
-        if (key == KeyPress::returnKey && selCol >= 0)
+        if (key == KeyPress::returnKey && selCol >= 0 && selCol < (int) columns.size()
+            && selRow >= 0 && selRow < numRows)
         {
             if (slotAt (selCol, selRow).isValid())
                 launchCell (selCol, selRow);
@@ -340,8 +356,8 @@ namespace dishsoap
     void LauncherPanel::selectCellForAccessibility()
     {
         if (columns.empty()) return;
-        if (selCol < 0) selCol = 0;
-        if (selRow < 0) selRow = 0;
+        selCol = jlimit (0, (int) columns.size() - 1, selCol < 0 ? 0 : selCol);
+        selRow = jlimit (0, numRows - 1, selRow < 0 ? 0 : selRow);
         grabKeyboardFocus();
         revealAndAnnounceSelection();
     }
@@ -469,8 +485,9 @@ namespace dishsoap
         menu.addItem (2, "Remove from Dumpster");
 
         menu.showMenuAsync (PopupMenu::Options(),
-            [this, slot] (int r) mutable
+            [safe = Component::SafePointer<LauncherPanel> (this), slot] (int r) mutable
             {
+                if (safe == nullptr) return;
                 if (r == 1)
                 {
                     auto* win = new AlertWindow ("Rename clip", {}, MessageBoxIconType::NoIcon);
@@ -478,29 +495,29 @@ namespace dishsoap
                     win->addButton ("Rename", 1, KeyPress (KeyPress::returnKey));
                     win->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
                     win->enterModalState (true, ModalCallbackFunction::create (
-                        [this, slot, win] (int result) mutable
+                        [safe, slot, win] (int result) mutable
                         {
-                            if (result == 1)
+                            if (result == 1 && safe != nullptr)
                             {
-                                model.undo.beginNewTransaction ("Rename Dumpster clip");
-                                model.setLauncherSlotName (slot,
+                                safe->model.undo.beginNewTransaction ("Rename Dumpster clip");
+                                safe->model.setLauncherSlotName (slot,
                                     win->getTextEditorContents ("name").trim());
                             }
                         }), true);
                 }
                 else if (r == 2)
                 {
-                    model.undo.beginNewTransaction ("Remove Dumpster clip");
-                    model.removeLauncherSlot (slot);
+                    safe->model.undo.beginNewTransaction ("Remove Dumpster clip");
+                    safe->model.removeLauncherSlot (slot);
                 }
-                else if (r == 3 && onEditSlot)
+                else if (r == 3 && safe->onEditSlot)
                 {
-                    onEditSlot (slot);
+                    safe->onEditSlot (slot);
                 }
                 else if (r >= 100 && r <= 100 + (int) LauncherFollowAction::target)
                 {
-                    model.undo.beginNewTransaction ("Set clip follow action");
-                    model.setLauncherFollowAction (slot,
+                    safe->model.undo.beginNewTransaction ("Set clip follow action");
+                    safe->model.setLauncherFollowAction (slot,
                         sanitiseLauncherFollowAction (r - 100),
                         ProjectModel::getLauncherFollowLoops (slot),
                         ProjectModel::getLauncherFollowChance (slot),
@@ -508,24 +525,24 @@ namespace dishsoap
                 }
                 else if (r >= 200 && r <= 264)
                 {
-                    model.undo.beginNewTransaction ("Set follow loop count");
-                    model.setLauncherFollowAction (slot,
+                    safe->model.undo.beginNewTransaction ("Set follow loop count");
+                    safe->model.setLauncherFollowAction (slot,
                         ProjectModel::getLauncherFollowAction (slot), r - 200,
                         ProjectModel::getLauncherFollowChance (slot),
                         ProjectModel::getLauncherFollowTarget (slot));
                 }
                 else if (r >= 300 && r <= 400)
                 {
-                    model.undo.beginNewTransaction ("Set follow chance");
-                    model.setLauncherFollowAction (slot,
+                    safe->model.undo.beginNewTransaction ("Set follow chance");
+                    safe->model.setLauncherFollowAction (slot,
                         ProjectModel::getLauncherFollowAction (slot),
                         ProjectModel::getLauncherFollowLoops (slot), (r - 300) / 100.0,
                         ProjectModel::getLauncherFollowTarget (slot));
                 }
                 else if (r >= 1000 && r < 1512)
                 {
-                    model.undo.beginNewTransaction ("Set follow target");
-                    model.setLauncherFollowAction (slot, LauncherFollowAction::target,
+                    safe->model.undo.beginNewTransaction ("Set follow target");
+                    safe->model.setLauncherFollowAction (slot, LauncherFollowAction::target,
                         ProjectModel::getLauncherFollowLoops (slot),
                         ProjectModel::getLauncherFollowChance (slot), r - 1000);
                 }

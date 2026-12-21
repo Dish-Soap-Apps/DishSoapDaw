@@ -852,6 +852,9 @@ namespace dishsoap
             slice.setProperty (ids::id, newId(), nullptr);
             slice.setProperty (ids::name, baseName + " " + juce::String ((int) i + 1), nullptr);
             slice.removeProperty (ids::loopLength, nullptr);
+            const double sliceOffsetQ = secondsToBeats (clipStart + part.startSeconds)
+                                      - (double) audioClip.getProperty (ids::start, 0.0);
+            shiftClipAutomationPoints (slice, -sliceOffsetQ, nullptr);
             setClipStartSeconds (slice, clipStart + part.startSeconds, nullptr);
             setClipLengthSeconds (slice, part.lengthSeconds, nullptr);
             setClipOffsetSeconds (slice,
@@ -3732,7 +3735,7 @@ namespace dishsoap
         // project tempo changes we know how far to time-stretch them. MIDI
         // clips don't need it (their events re-time directly).
         if (auto src = getSourceById (sourceId); src.isValid() && src[ids::type].toString() == "audio")
-            clip.setProperty (ids::originalBpm, getBpm(), &undo);
+            clip.setProperty (ids::originalBpm, getBpmAtSeconds (startSeconds), &undo);
 
         track.getChildWithName (ids::Clips).appendChild (clip, &undo);
         return clip;
@@ -3951,17 +3954,22 @@ namespace dishsoap
             applyAutoCrossfades (track);
         }
 
-        // Track automation is arrangement-time data. Keep its breakpoints with
-        // the clips on audio and MIDI tracks; controller lanes inside a MIDI
-        // Source deliberately do not move because they are clip content.
-        for (auto track : tracks())
-            for (auto lane : track.getChildWithName (ids::Automation))
+        // Track & Master automation are arrangement-time data. Keep their
+        // breakpoints with the clips; controller lanes inside a MIDI Source
+        // deliberately do not move because they are clip content.
+        auto shiftAutomation = [&] (ValueTree owner)
+        {
+            for (auto lane : owner.getChildWithName (ids::Automation))
                 for (auto point : lane)
                 {
                     const double q = (double) point.getProperty (ids::time, 0.0);
                     if (q >= atQuarter - 1.0e-9)
                         point.setProperty (ids::time, q + durationQuarters, &undo);
                 }
+        };
+        for (auto track : tracks())
+            shiftAutomation (track);
+        shiftAutomation (master());
 
         // Chords are project-level arrangement regions. A chord that crosses
         // the insertion point expands across the new space; later chords move
@@ -4067,11 +4075,12 @@ namespace dishsoap
             applyAutoCrossfades (track);
         }
 
-        // Cut the same range from track automation. Material immediately after
-        // the removed span becomes the value at the join, even when there was
-        // no authored point exactly at the old end boundary.
-        for (auto track : tracks())
-            for (auto lane : track.getChildWithName (ids::Automation))
+        // Cut the same range from track & Master automation. Material
+        // immediately after the removed span becomes the value at the join,
+        // even when there was no authored point exactly at the old end boundary.
+        auto cutAutomation = [&] (ValueTree owner)
+        {
+            for (auto lane : owner.getChildWithName (ids::Automation))
             {
                 if (lane.getNumChildren() == 0)
                     continue;
@@ -4129,6 +4138,10 @@ namespace dishsoap
                     join.setProperty (ids::value, valueAfter, &undo);
                 }
             }
+        };
+        for (auto track : tracks())
+            cutAutomation (track);
+        cutAutomation (master());
 
         // Apply the same cut-and-close operation to chord regions without
         // inventing overlaps at the join. Regions wholly inside the cut are
@@ -4617,10 +4630,11 @@ namespace dishsoap
     void ProjectModel::setClipFollowTempo (ValueTree clip, bool follow)
     {
         clip.setProperty (ids::followTempo, follow, &undo);
-        // Re-anchor to "now" so enabling follow doesn't instantly repitch the
-        // clip: from this tempo onward it tracks changes, starting unstretched.
+        // Re-anchor to "now" (at the clip's local tempo) so enabling follow
+        // doesn't instantly repitch the clip: from this tempo onward it tracks
+        // changes, starting unstretched.
         if (follow)
-            clip.setProperty (ids::originalBpm, getBpm(), &undo);
+            clip.setProperty (ids::originalBpm, getBpmAtSeconds (clipStartSeconds (clip)), &undo);
     }
 
     bool ProjectModel::getClipFollowTempo (const ValueTree& clip)
@@ -4973,12 +4987,24 @@ namespace dishsoap
             double advancedQ = secondsToBeats (clipStartSeconds (clip) + output) - startQ;
             const double loopQ = (double) clip.getProperty (ids::loopLength, 0.0);
             if (loopQ > 1.0e-9)
+            {
                 advancedQ = std::fmod (juce::jmax (0.0, advancedQ), loopQ);
+                if (loopQ - advancedQ < 1.0e-9)
+                    advancedQ = 0.0;
+            }
             return music::TempoMap (getBpm()).toSeconds (offsetQ + advancedQ);
         }
 
+        double effectiveOutput = juce::jmax (0.0, outputSecondsIntoClip);
+        const double loopSec = clipLoopLengthSeconds (clip);
+        if (loopSec > 1.0e-9)
+        {
+            effectiveOutput = std::fmod (effectiveOutput, loopSec);
+            if (loopSec - effectiveOutput < 1.0e-9)
+                effectiveOutput = 0.0;
+        }
         const auto map = clipWarpMap (clip, source);
-        const double output = juce::jlimit (0.0, map.outputSpanSeconds, outputSecondsIntoClip);
+        const double output = juce::jlimit (0.0, map.outputSpanSeconds, effectiveOutput);
         for (size_t i = 0; i + 1 < map.points.size(); ++i)
             if (output <= map.points[i + 1].outputSeconds)
             {
@@ -5149,6 +5175,13 @@ namespace dishsoap
                                                (float) note[ids::velocity]);
                     setNoteChannel (fresh, getNoteChannel (note));
                     setNoteRatchet (fresh, getNoteRatchet (note));
+                    for (const auto* prop : { &ids::scoreVoice, &ids::scoreStaff,
+                                              &ids::scoreBeamGroup, &ids::scoreTuplets,
+                                              &ids::scoreSlurs, &ids::scoreText,
+                                              &ids::scoreTextPlacement, &ids::scoreArticulation,
+                                              &ids::scoreDynamic })
+                        if (note.hasProperty (*prop))
+                            fresh.setProperty (*prop, note[*prop], &undo);
                     // A loop's probability/condition result is already baked
                     // into the materialised pass. An unlooped clip still owns
                     // those live fields and retains them unchanged.
@@ -5614,6 +5647,9 @@ namespace dishsoap
         auto selected = takeClip.createCopy();
         selected.setProperty (ids::id, newId(), nullptr);
         selected.setProperty (ids::compSegment, true, nullptr);
+        const double compOffsetQ = secondsToBeats (from)
+                                 - (double) takeClip.getProperty (ids::start, 0.0);
+        shiftClipAutomationPoints (selected, -compOffsetQ, nullptr);
         setClipStartSeconds (selected, from, nullptr);
         setClipLengthSeconds (selected, to - from, nullptr);
         setClipOffsetSeconds (selected,
@@ -5731,13 +5767,12 @@ namespace dishsoap
             auto track = tracks().getChild (juce::jlimit (0, tracks().getNumChildren() - 1, wanted));
             if (! track.isValid()) continue;
 
-            // An audio clip on a MIDI track (or the reverse) would be silent and
-            // confusing, so skip rather than paste something that cannot play.
+            // Only audio/MIDI tracks can hold clips, and clip type must match.
             const auto trackKind  = track[ids::kind].toString();
             const auto sourceType = storedSource[ids::type].toString();
-            if ((trackKind == "audio" && sourceType != "audio")
-                || (trackKind == "midi" && sourceType != "midi")
-                || trackKind == "bus" || trackKind == "return")
+            if ((trackKind != "audio" && trackKind != "midi")
+                || (trackKind == "audio" && sourceType != "audio")
+                || (trackKind == "midi" && sourceType != "midi"))
                 continue;
 
             const auto oldSourceId = storedSource[ids::id].toString();
@@ -5819,6 +5854,9 @@ namespace dishsoap
         middle.removeProperty (ids::pan, &undo);
         clearClipAutomationLane (middle, ids::gainDb.toString());
         clearClipAutomationLane (middle, ids::pan.toString());
+        for (const auto& type : { ids::VocalPitchEdits, ids::VocalNoteStructure })
+            if (auto child = middle.getChildWithName (type); child.isValid())
+                middle.removeChild (child, &undo);
 
         // Whole-clip renders can orphan the previous source. Split renders keep
         // it through their left/right pieces (or linked clones/tray entries).
@@ -5862,6 +5900,38 @@ namespace dishsoap
         setClipStartSeconds  (right, atSeconds,    nullptr);
         setClipLengthSeconds (right, length - rel, nullptr);
         setClipOffsetSeconds (right, splitSourceOffset, nullptr);
+        // When splitting a looped clip mid-cycle, right's contentOffset is
+        // shifted into the middle of the loop window, so keeping the original
+        // loopLength would read past the loop end on subsequent cycles.
+        // Disable looping on mid-cycle right halves; exact boundary splits keep
+        // their loop intact.
+        {
+            const auto src = getSourceById (clip[ids::contentRef].toString());
+            const bool isMidi = src.isValid() && src[ids::type].toString() == "midi";
+            bool midLoopSplit = false;
+            if (isMidi)
+            {
+                const double loopQ = (double) clip.getProperty (ids::loopLength, 0.0);
+                if (loopQ > 1.0e-9)
+                {
+                    double phaseQ = std::fmod (juce::jmax (0.0, splitQuarter), loopQ);
+                    if (loopQ - phaseQ < 1.0e-6) phaseQ = 0.0;
+                    midLoopSplit = phaseQ > 1.0e-6;
+                }
+            }
+            else
+            {
+                const double loopSec = clipLoopLengthSeconds (clip);
+                if (loopSec > 1.0e-9)
+                {
+                    double phaseSec = std::fmod (juce::jmax (0.0, rel), loopSec);
+                    if (loopSec - phaseSec < 1.0e-6) phaseSec = 0.0;
+                    midLoopSplit = phaseSec > 1.0e-6;
+                }
+            }
+            if (midLoopSplit)
+                right.removeProperty (ids::loopLength, nullptr);
+        }
         setClipFadeInSeconds (right, 0.0, nullptr);    // inner edges aren't faded
         setClipFadeOutSeconds (right,
                            juce::jmin (clipFadeOutSeconds (right), length - rel), nullptr);
@@ -5891,35 +5961,54 @@ namespace dishsoap
                    [this] (const ValueTree& a, const ValueTree& b)
                    { return clipStartSeconds (a) < clipStartSeconds (b); });
 
+        auto clearAutoFade = [this] (ValueTree& clip, const juce::Identifier& flag, bool isFadeIn)
+        {
+            if ((bool) clip.getProperty (flag, false))
+            {
+                if (isFadeIn) setClipFadeInSeconds  (clip, 0.0, &undo);
+                else          setClipFadeOutSeconds (clip, 0.0, &undo);
+                clip.setProperty (flag, false, &undo);
+            }
+        };
+
+        // Boundary edges (and a sole remaining clip) have no neighbour to crossfade with.
+        clearAutoFade (sorted.front(), ids::autoFadeIn,  true);
+        clearAutoFade (sorted.back(),  ids::autoFadeOut, false);
+
         for (size_t i = 0; i + 1 < sorted.size(); ++i)
         {
             auto& prev = sorted[i];
             auto& next = sorted[i + 1];
 
-            const double prevEnd = clipStartSeconds (prev) + clipLengthSeconds (prev);
-            const double overlap = prevEnd - clipStartSeconds (next);
+            const double prevLen = clipLengthSeconds (prev);
+            const double nextLen = clipLengthSeconds (next);
+            const double prevEnd = clipStartSeconds (prev) + prevLen;
+            const double overlap = juce::jmin (prevEnd - clipStartSeconds (next),
+                                               juce::jmin (prevLen, nextLen));
 
             if (overlap > 0.0)
             {
-                // Crossfade across the overlap: earlier fades out, later in.
-                setClipFadeOutSeconds (prev, overlap, &undo);
-                prev.setProperty (ids::autoFadeOut, true, &undo);
-                setClipFadeInSeconds (next, overlap, &undo);
-                next.setProperty (ids::autoFadeIn, true, &undo);
+                // Crossfade across the overlap without overwriting user manual fades.
+                const bool prevManualOut = clipFadeOutSeconds (prev) > 0.0
+                                        && ! (bool) prev.getProperty (ids::autoFadeOut, false);
+                const bool nextManualIn  = clipFadeInSeconds (next) > 0.0
+                                        && ! (bool) next.getProperty (ids::autoFadeIn, false);
+                if (! prevManualOut)
+                {
+                    setClipFadeOutSeconds (prev, overlap, &undo);
+                    prev.setProperty (ids::autoFadeOut, true, &undo);
+                }
+                if (! nextManualIn)
+                {
+                    setClipFadeInSeconds (next, overlap, &undo);
+                    next.setProperty (ids::autoFadeIn, true, &undo);
+                }
             }
             else
             {
                 // Overlap gone: take back only fades WE created.
-                if ((bool) prev.getProperty (ids::autoFadeOut, false))
-                {
-                    setClipFadeOutSeconds (prev, 0.0, &undo);
-                    prev.setProperty (ids::autoFadeOut, false, &undo);
-                }
-                if ((bool) next.getProperty (ids::autoFadeIn, false))
-                {
-                    setClipFadeInSeconds (next, 0.0, &undo);
-                    next.setProperty (ids::autoFadeIn, false, &undo);
-                }
+                clearAutoFade (prev, ids::autoFadeOut, false);
+                clearAutoFade (next, ids::autoFadeIn,  true);
             }
         }
     }
@@ -6029,7 +6118,8 @@ namespace dishsoap
         if (! clip.hasProperty (ids::originalBpm))
             if (auto src = getSourceById (sourceId);
                 src.isValid() && src[ids::type].toString() == "audio")
-                clip.setProperty (ids::originalBpm, getBpm(), nullptr);
+                clip.setProperty (ids::originalBpm,
+                                  getBpmAtSeconds (juce::jmax (0.0, startSeconds)), nullptr);
 
         track.getChildWithName (ids::Clips).appendChild (clip, &undo);
         applyAutoCrossfades (track);
@@ -6211,7 +6301,8 @@ namespace dishsoap
         if (! clip.hasProperty (ids::originalBpm))
             if (auto src = getSourceById (sourceId);
                 src.isValid() && src[ids::type].toString() == "audio")
-                clip.setProperty (ids::originalBpm, getBpm(), nullptr);
+                clip.setProperty (ids::originalBpm,
+                                  getBpmAtSeconds (juce::jmax (0.0, startSeconds)), nullptr);
 
         track.getChildWithName (ids::Clips).appendChild (clip, &undo);
         applyAutoCrossfades (track);

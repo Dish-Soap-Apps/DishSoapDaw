@@ -264,11 +264,12 @@ namespace dishsoap
             applyAlertActionRole (*win, "Rename", ActionRole::primary);
             applyAlertActionRole (*win, "Cancel", ActionRole::quiet);
             win->enterModalState (true, juce::ModalCallbackFunction::create (
-                [this, win, r] (int res)
+                [safe = juce::Component::SafePointer<PresetPicker> (this), win, r] (int res)
                 {
+                    if (safe == nullptr) return;
                     const auto name = win->getTextEditorContents ("n").trim();
-                    if (res == 1 && name.isNotEmpty() && onRename)
-                        onRename (r.file, name);
+                    if (res == 1 && name.isNotEmpty() && safe->onRename)
+                        safe->onRename (r.file, name);
                 }), false);
         }
 
@@ -285,7 +286,7 @@ namespace dishsoap
             applyAlertActionRole (*win, "Save", ActionRole::primary);
             applyAlertActionRole (*win, "Cancel", ActionRole::quiet);
             win->enterModalState (true, juce::ModalCallbackFunction::create (
-                [this, win, r] (int res)
+                [safe = juce::Component::SafePointer<PresetPicker> (this), win, r] (int res)
                 {
                     if (res != 1) return;
                     PresetManager::PresetMeta meta;
@@ -295,7 +296,7 @@ namespace dishsoap
                     // Rewrites the attributes only, never the state blob:
                     // retagging a preset must not risk its sound.
                     PresetManager::writeMeta (r.file, meta);
-                    if (onRefresh) onRefresh();
+                    if (safe != nullptr && safe->onRefresh) safe->onRefresh();
                 }), false);
         }
 
@@ -311,7 +312,10 @@ namespace dishsoap
             applyAlertActionRole (*w, "Delete", ActionRole::danger);
             applyAlertActionRole (*w, "Cancel", ActionRole::quiet);
             w->enterModalState (true, juce::ModalCallbackFunction::create (
-                [this, r] (int res) { if (res == 1 && onDelete) onDelete (r.file); }), true);
+                [safe = juce::Component::SafePointer<PresetPicker> (this), r] (int res)
+                {
+                    if (res == 1 && safe != nullptr && safe->onDelete) safe->onDelete (r.file);
+                }), true);
         }
 
         std::vector<Row> rows, filtered;

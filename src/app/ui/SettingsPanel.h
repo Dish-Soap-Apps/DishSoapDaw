@@ -26,6 +26,7 @@ namespace dishsoap
         std::function<void()>        onAudioSettingsChanged;
         std::function<void()>        onSamplesFolderChange;
         std::function<void()>        onAgentAccessChanged;   // Settings > General > Agent access
+        std::function<void (int)>    onUndoDepthChanged;     // Settings > General > Undo history
 
         // Whether the smallest window (theme::metrics::windowMin...) fits a
         // display of this size, in unscaled pixels, at an interface scale.
@@ -67,6 +68,10 @@ namespace dishsoap
             general.onAgentAccessChanged = [this]
             {
                 if (onAgentAccessChanged) onAgentAccessChanged();
+            };
+            general.onUndoDepthChanged = [this] (int depth)
+            {
+                if (onUndoDepthChanged) onUndoDepthChanged (depth);
             };
 
             panels = { &audioPanel, &appearance, &general, &folders };
@@ -457,6 +462,7 @@ namespace dishsoap
             juce::Label    templateLabel, templateDesc, undoLabel, undoDesc, agentLabel, agentDesc;
             juce::ComboBox templateBox, undoBox, agentBox;
             std::function<void()> onAgentAccessChanged;
+            std::function<void (int)> onUndoDepthChanged;
 
             explicit GeneralTab (AppSettings& s)
             {
@@ -511,7 +517,10 @@ namespace dishsoap
                 undoBox.onChange = [this, &s]
                 {
                     const int id = undoBox.getSelectedId();
-                    s.setUndoDepth (id == 2 ? 100 : id == 3 ? 500 : 0);
+                    const int depth = id == 2 ? 100 : id == 3 ? 500 : 0;
+                    s.setUndoDepth (depth);
+                    if (onUndoDepthChanged)
+                        onUndoDepthChanged (depth);
                 };
                 desc (undoDesc, "Unlimited is the default. Lower it only if a very long "
                                 "session starts eating memory; the limit applies to new edits.");
@@ -595,16 +604,17 @@ namespace dishsoap
                         "Choose the default samples folder", settings.getSamplesFolder());
                     chooser->launchAsync (juce::FileBrowserComponent::openMode
                                         | juce::FileBrowserComponent::canSelectDirectories,
-                        [this] (const juce::FileChooser& fc)
+                        [safe = juce::Component::SafePointer<FoldersTab> (this)] (const juce::FileChooser& fc)
                         {
+                            if (safe == nullptr) return;
                             const auto selected = fc.getResult();
                             if (selected.isDirectory())
                             {
-                                settings.setSamplesFolder (selected);
-                                updateSamplesLabel();
-                                if (onSamplesFolderChanged) onSamplesFolderChanged();
+                                safe->settings.setSamplesFolder (selected);
+                                safe->updateSamplesLabel();
+                                if (safe->onSamplesFolderChanged) safe->onSamplesFolderChanged();
                             }
-                            chooser.reset();
+                            safe->chooser.reset();
                         });
                 };
 

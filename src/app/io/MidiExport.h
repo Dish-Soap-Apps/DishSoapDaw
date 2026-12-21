@@ -153,8 +153,11 @@ namespace dishsoap::midiexport
                         for (int r = 0; r < ratchet; ++r)
                         {
                             const double onQ = tlStartQ + r * subLenQ;
-                            const double offQ = juce::jmax (
-                                onQ, onQ + subLenQ * 0.9);
+                            // Preserve full authored length for normal notes;
+                            // only ratchet subdivisions get a slight articulation gap.
+                            const double offQ = ratchet > 1
+                                ? juce::jmax (onQ, onQ + subLenQ * 0.9)
+                                : juce::jmax (onQ, tlEndQ);
                             if (mpeZone.enabled)
                                 mpeNotes.push_back ({ onQ, offQ, noteNum, vel, note });
                             else

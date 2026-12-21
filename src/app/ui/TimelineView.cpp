@@ -413,13 +413,14 @@ namespace dishsoap
                                   juce::roundToInt (ProjectModel::getTrackHeight (track, trackHeight)
                                                     * vZoom * densityScale()));
             y += row.h;
-            if (auto it = autoOpen.find (i); it != autoOpen.end() && ! it->second.isEmpty())
+            const auto trackId = track[ids::id].toString();
+            if (auto it = autoOpen.find (trackId); it != autoOpen.end() && ! it->second.isEmpty())
             {
                 row.yAuto     = y;
                 row.autoCount = it->second.size();
                 y += automationLaneHeight() * row.autoCount;
             }
-            if (takesExpanded.count (i))
+            if (takesExpanded.count (trackId))
                 if (auto takes = ProjectModel::getTakes (track); takes.isValid())
                     y += takes.getNumChildren() * compLaneHeight();   // reserve the take lanes
             rows.push_back (row);
@@ -446,7 +447,7 @@ namespace dishsoap
         {
             if (row.yAuto < 0)
                 continue;
-            auto it = autoOpen.find (row.trackIndex);
+            auto it = autoOpen.find (trackIdForIndex (row.trackIndex));
             if (it == autoOpen.end())
                 continue;
             int y = row.yAuto;
@@ -482,7 +483,7 @@ namespace dishsoap
         std::vector<TakeLane> lanes;
         for (const auto& row : rows)
         {
-            if (! takesExpanded.count (row.trackIndex))
+            if (! takesExpanded.count (trackIdForIndex (row.trackIndex)))
                 continue;
             auto takes = ProjectModel::getTakes (model.tracks().getChild (row.trackIndex));
             if (! takes.isValid())
@@ -601,8 +602,9 @@ namespace dishsoap
     {
         for (auto& row : rows)
         {
-            const int bottom = row.yAuto >= 0 ? row.yAuto + automationLaneHeight()
-                                              : row.yTrack + row.h;
+            const int bottom = row.yAuto >= 0
+                ? row.yAuto + automationLaneHeight() * jmax (1, row.autoCount)
+                : row.yTrack + row.h;
             if (y >= (float) row.yTrack && y < (float) bottom)
                 return &row;
         }
@@ -1038,7 +1040,7 @@ namespace dishsoap
 
     String TimelineView::shownParam (int trackIndex) const
     {
-        const auto it = autoOpen.find (trackIndex);
+        const auto it = autoOpen.find (trackIdForIndex (trackIndex));
         return it != autoOpen.end() && ! it->second.isEmpty() ? it->second[0] : String ("gainDb");
     }
 
@@ -1535,9 +1537,14 @@ namespace dishsoap
             }
 
             // Otherwise a drag draws a new loop; a plain click just seeks (the
-            // loop persists). Don't touch the region until the drag actually moves.
+            // loop persists). Save the existing loop so a slight mouse wobble
+            // during a seek click never wipes the visual loop while the engine
+            // keeps looping.
             dragMode = Drag::loopRegion;
             loopDragStart = timeForX (e.position.x);
+            loopOrigOn    = loopOn;
+            loopOrigStart = loopStart;
+            loopOrigEnd   = loopEnd;
             return;
         }
 
@@ -1746,6 +1753,7 @@ namespace dishsoap
                     else
                     {
                         model.undo.beginNewTransaction ("Trim clip");
+                        dragOrigClipCopy = hit.clip.createCopy();
                         dragMode = left ? Drag::clipTrimL : Drag::clipTrimR;
                     }
                     break;
@@ -1818,8 +1826,9 @@ namespace dishsoap
             if (auto tb = TimelineHeaderLayout::hit (headerLayoutInput (*row), TimelineHeaderLayout::Part::takes);
                 ! tb.isEmpty() && tb.contains (e.position))
             {
-                if (takesExpanded.count (row->trackIndex)) takesExpanded.erase (row->trackIndex);
-                else                                       takesExpanded.insert (row->trackIndex);
+                const auto trackId = trackIdForIndex (row->trackIndex);
+                if (takesExpanded.count (trackId)) takesExpanded.erase (trackId);
+                else                               takesExpanded.insert (trackId);
                 repaint();
                 return;
             }
@@ -1886,10 +1895,11 @@ namespace dishsoap
                 const auto badge = headerPart (*row, TimelineHeaderLayout::Part::automation);
                 if (badge.contains (e.position))
                 {
-                    if (autoOpen.count (row->trackIndex))
-                        autoOpen.erase (row->trackIndex);
+                    const auto trackId = trackIdForIndex (row->trackIndex);
+                    if (autoOpen.count (trackId))
+                        autoOpen.erase (trackId);
                     else
-                        autoOpen[row->trackIndex] = StringArray { shownParam (row->trackIndex) };
+                        autoOpen[trackId] = StringArray { shownParam (row->trackIndex) };
                     repaint();
                     return;
                 }
@@ -2167,24 +2177,32 @@ namespace dishsoap
 
         if (dragMode == Drag::loopRegion)
         {
-            const bool noSnap = e.mods.isAltDown();
-            const double t      = snapTime (timeForX (e.position.x), noSnap);
-            const double anchor = snapTime (loopDragStart, noSnap);
-            loopStart = jmin (anchor, t);
-            loopEnd   = jmax (anchor, t);
-            if (e.getDistanceFromDragStart() > 3) dragMoved = true;
-            repaint();
+            if (e.getDistanceFromDragStart() > 3)
+                dragMoved = true;
+            if (dragMoved)
+            {
+                const bool noSnap = e.mods.isAltDown();
+                const double t      = snapTime (timeForX (e.position.x), noSnap);
+                const double anchor = snapTime (loopDragStart, noSnap);
+                loopStart = jmin (anchor, t);
+                loopEnd   = jmax (anchor, t);
+                repaint();
+            }
             return;
         }
 
         if (dragMode == Drag::timeRegion)
         {
-            const bool noSnap = e.mods.isAltDown();
-            const double at = snapTime (timeForX (e.position.x), noSnap);
-            const double anchor = snapTime (timeRangeDragStart, noSnap);
-            timeRange.setFromDrag (anchor, at);
-            if (e.getDistanceFromDragStart() > 3) dragMoved = true;
-            repaint();
+            if (e.getDistanceFromDragStart() > 3)
+                dragMoved = true;
+            if (dragMoved)
+            {
+                const bool noSnap = e.mods.isAltDown();
+                const double at = snapTime (timeForX (e.position.x), noSnap);
+                const double anchor = snapTime (timeRangeDragStart, noSnap);
+                timeRange.setFromDrag (anchor, at);
+                repaint();
+            }
             return;
         }
 
@@ -2228,10 +2246,15 @@ namespace dishsoap
 
                 if (groupMoveOrig.size() > 1)
                 {
-                    // Group move: shift every selected clip by the SAME amount the
-                    // primary actually moved (snapping included). Horizontal only —
-                    // lane-hopping a whole set is intentionally not supported.
-                    const double applied = model.clipStartSeconds (dragClip) - dragOrigStart;
+                    // Group move: shift every selected clip by the SAME delta,
+                    // clamped against the earliest clip so hitting time 0 never
+                    // crushes relative spacing between selected clips.
+                    double minOrigStart = dragOrigStart;
+                    for (const auto& pr : groupMoveOrig)
+                        if (pr.first.isValid())
+                            minOrigStart = jmin (minOrigStart, pr.second);
+                    const double applied = jmax (-minOrigStart, newStart - dragOrigStart);
+                    model.moveClip (dragClip, jmax (0.0, dragOrigStart + applied));
                     for (auto& pr : groupMoveOrig)
                         if (pr.first.isValid() && pr.first != dragClip)
                             model.moveClip (pr.first, jmax (0.0, pr.second + applied));
@@ -2310,30 +2333,48 @@ namespace dishsoap
 
             case Drag::clipTrimL:
             {
-                // The left edge moves; the audio underneath stays anchored
-                // (contentOffset slides by the same amount).
+                // The left edge moves; the audio/MIDI underneath stays anchored.
+                // Always map relative to `dragOrigClipCopy` (the unmutated clip
+                // snapshot from mouseDown) so repeated drag events never
+                // compound `contentOffset`, and allow leftward un-trimming back
+                // toward contentOffset == 0.
+                const auto& refClip = dragOrigClipCopy.isValid() ? dragOrigClipCopy : dragClip;
                 const auto snapped = snapTimeMagneticResult (
                     dragOrigStart + dt, noSnap, dragClip, true);
                 dragSnapKind = snapped.kind;
-                double newStart = jlimit (0.0, dragOrigStart + dragOrigLength - 0.05,
+
+                // Estimate local source-per-output slope for leftward un-trimming
+                // and tiny zero-cross adjustments.
+                const double probeOut = jmin (0.01, jmax (1.0e-4, dragOrigLength * 0.5));
+                const double probeSrc = model.clipSourceOffsetAtOutput (refClip, probeOut) - dragOrigOffset;
+                const double baseSlope = probeSrc > 1.0e-9 ? probeSrc / probeOut : 1.0;
+                const double maxReveal = dragOrigOffset > 0.0
+                    ? jmin (dragOrigStart, dragOrigOffset / jmax (1.0e-6, baseSlope))
+                    : 0.0;
+
+                double newStart = jlimit (jmax (0.0, dragOrigStart - maxReveal),
+                                          dragOrigStart + dragOrigLength - 0.05,
                                           snapped.time);
                 double delta = newStart - dragOrigStart;
 
-                // Zero-cross: nudge the CONTENT edge, then move the clip start
-                // by the same amount, so the audio stays anchored under the
-                // clip exactly as it does without the snap.
-                const double mappedOffset = model.clipSourceOffsetAtOutput (dragClip, delta);
+                auto offsetForDelta = [&] (double d) -> double
+                {
+                    if (d >= 0.0)
+                        return model.clipSourceOffsetAtOutput (refClip, d);
+                    return jmax (0.0, dragOrigOffset + d * baseSlope);
+                };
+
+                const double mappedOffset = offsetForDelta (delta);
                 const double snappedOffset = noSnap
-                    ? mappedOffset : snapContentToZeroCross (dragClip, mappedOffset);
-                // Convert a tiny zero-cross source correction through the local
-                // average slope; the main trim position itself uses the exact map.
-                const double sourcePerOutput = delta > 1.0e-8
-                    ? (mappedOffset - dragOrigOffset) / delta : 1.0;
-                delta += (snappedOffset - mappedOffset) / juce::jmax (1.0e-6, sourcePerOutput);
-                newStart  = dragOrigStart + delta;
+                    ? mappedOffset : snapContentToZeroCross (refClip, mappedOffset);
+                const double sourcePerOutput = std::abs (delta) > 1.0e-8
+                    ? (mappedOffset - dragOrigOffset) / delta : baseSlope;
+                delta = jlimit (-maxReveal, dragOrigLength - 0.05,
+                                delta + (snappedOffset - mappedOffset) / jmax (1.0e-6, sourcePerOutput));
+                newStart = dragOrigStart + delta;
 
                 model.trimClip (dragClip, newStart, dragOrigLength - delta,
-                                model.clipSourceOffsetAtOutput (dragClip, delta));
+                                offsetForDelta (delta));
                 break;
             }
 
@@ -2616,12 +2657,18 @@ namespace dishsoap
                 loopOn = true;                        // a real drag draws/keeps the loop
                 if (onLoopChanged) onLoopChanged (true, loopStart, loopEnd);
             }
-            else if (onSeek)
+            else
             {
-                // Snapped, like every other timeline gesture: an unsnapped
-                // playhead is why "play from the top of bar 9" used to need
-                // three attempts. Alt is the momentary override, as ever.
-                onSeek (snapTime (loopDragStart, e.mods.isAltDown()));
+                loopOn    = loopOrigOn;
+                loopStart = loopOrigStart;
+                loopEnd   = loopOrigEnd;
+                if (onSeek)
+                {
+                    // Snapped, like every other timeline gesture: an unsnapped
+                    // playhead is why "play from the top of bar 9" used to need
+                    // three attempts. Alt is the momentary override, as ever.
+                    onSeek (snapTime (loopDragStart, e.mods.isAltDown()));
+                }
             }
             dragMode = Drag::none;
             repaint();
@@ -2661,11 +2708,20 @@ namespace dishsoap
         if (dragMode == Drag::clipMove && dragClip.isValid() && dragMoved
             && isOverTray && isOverTray (e.getScreenPosition()))
         {
-            // Dropped onto the tray: stash it, and spring the clip back to
-            // where the drag began (stashing never moves the original).
-            auto origTrack = model.tracks().getChild (dragOrigTrack);
-            model.moveClipToTrack (dragClip, origTrack);
-            model.moveClip (dragClip, dragOrigStart);
+            // Dropped onto the tray: stash it, and spring EVERY dragged clip
+            // back to where the drag began (stashing never moves the original).
+            if (groupMoveOrig.size() > 1)
+            {
+                for (auto& pr : groupMoveOrig)
+                    if (pr.first.isValid())
+                        model.moveClip (pr.first, pr.second);
+            }
+            else
+            {
+                auto origTrack = model.tracks().getChild (dragOrigTrack);
+                model.moveClipToTrack (dragClip, origTrack);
+                model.moveClip (dragClip, dragOrigStart);
+            }
             if (onStashClip) onStashClip (dragClip);   // host prompts for name + category
             else             model.stashClipToTray (dragClip);
         }
@@ -3656,7 +3712,8 @@ namespace dishsoap
                             else { model.undo.beginNewTransaction ("Stash to tray"); model.stashClipToTray (clip); }
                             break;
                     case 5: model.undo.beginNewTransaction ("Delete clip");
-                            if (selectedClip == clip) selectedClip = ValueTree();
+                            selectedClips.removeAllInstancesOf (clip);
+                            if (selectedClip == clip) selectedClip = selectedClips.isEmpty() ? ValueTree() : selectedClips.getFirst();
                             if (clipEnvelopeClip == clip)
                             {
                                 clipEnvelopeClip = ValueTree();
@@ -3665,9 +3722,10 @@ namespace dishsoap
                             model.removeClip (clip);
                             break;
                     case 6: if (auto right = model.splitClip (clip, playheadSeconds); right.isValid())
-                                selectedClip = right;
+                                selectOnlyClip (right);
                             break;
-                    case 7: if (selectedClip == clip) selectedClip = ValueTree();
+                    case 7: selectedClips.removeAllInstancesOf (clip);
+                            if (selectedClip == clip) selectedClip = selectedClips.isEmpty() ? ValueTree() : selectedClips.getFirst();
                             model.rippleDeleteClip (clip);
                             break;
                     case 8: model.undo.beginNewTransaction ("Follow tempo");
@@ -3818,7 +3876,8 @@ namespace dishsoap
     {
         const int index = model.tracks().indexOf (track);
         if (index < 0 || param.isEmpty()) return;
-        autoOpen[index].addIfNotAlreadyThere (param);
+        const auto trackId = track[ids::id].toString();
+        autoOpen[trackId].addIfNotAlreadyThere (param);
         selectTrack (track, true);
         if (const auto lane = autoLaneFor (index, param, computeAutoLanes (computeRows())))
         {
@@ -3838,9 +3897,10 @@ namespace dishsoap
     void TimelineView::showAutoLaneMenu (int trackIndex, const String& clickedParam)
     {
         const auto refs = availableParamRefs (trackIndex);
-        const auto it = autoOpen.find (trackIndex);
-        const auto params = it != autoOpen.end() ? it->second : StringArray();
         const auto menuTrack = model.tracks().getChild (trackIndex);
+        const auto trackId = menuTrack.isValid() ? menuTrack[ids::id].toString() : String();
+        const auto it = autoOpen.find (trackId);
+        const auto params = it != autoOpen.end() ? it->second : StringArray();
 
         PopupMenu m;
         m.addSectionHeader ("Automation lanes");
@@ -3892,7 +3952,8 @@ namespace dishsoap
                 if (safe == nullptr || r <= 0) return;
                 const int trackIndex = model.tracks().indexOf (menuTrack);
                 if (trackIndex < 0) return;
-                if (r == 2) { autoOpen.erase (trackIndex); repaint(); return; }
+                const auto menuTrackId = menuTrack[ids::id].toString();
+                if (r == 2) { autoOpen.erase (menuTrackId); repaint(); return; }
 
                 if (r == 13)
                 {
@@ -3929,11 +3990,11 @@ namespace dishsoap
                     return;
                 }
 
-                auto& list = autoOpen[trackIndex];
+                auto& list = autoOpen[menuTrackId];
                 if (r == 1)
                 {
                     list.removeString (clickedParam);
-                    if (list.isEmpty()) autoOpen.erase (trackIndex);
+                    if (list.isEmpty()) autoOpen.erase (menuTrackId);
                 }
                 else if (r >= 100 && r < 100 + refs.size())
                 {
@@ -3941,7 +4002,7 @@ namespace dishsoap
                     if (list.contains (ref))
                     {
                         list.removeString (ref);
-                        if (list.isEmpty()) autoOpen.erase (trackIndex);
+                        if (list.isEmpty()) autoOpen.erase (menuTrackId);
                     }
                     else
                     {
@@ -3977,26 +4038,60 @@ namespace dishsoap
         const double winStart = model.clipOffsetSeconds (clip);
         const double winLen   = model.clipLengthSeconds (clip);
         const double clipStart = model.clipStartSeconds (clip);
+        const double loopSec = model.clipLoopLengthSeconds (clip);
+        const auto source = model.getSourceById (clip[ids::contentRef].toString());
+        const auto warpMap = source.isValid() ? model.clipWarpMap (clip, source)
+                                              : ProjectModel::ClipWarpMap {};
+        const double effectiveOutSpan = loopSec > 1.0e-9 ? jmin (winLen, loopSec) : winLen;
+        const double sourceSpan = source.isValid() && ! warpMap.points.empty()
+            ? (loopSec > 1.0e-9 && loopSec < winLen
+                   ? jmax (0.0, model.clipSourceOffsetAtOutput (clip, loopSec - 1.0e-6) - winStart)
+                   : warpMap.sourceSpanSeconds)
+            : effectiveOutSpan;
+
+        auto sourceToOutput = [&] (double srcOffset) -> double
+        {
+            if (warpMap.points.size() < 2)
+                return srcOffset;
+            for (size_t i = 0; i + 1 < warpMap.points.size(); ++i)
+            {
+                const auto& a = warpMap.points[i];
+                const auto& b = warpMap.points[i + 1];
+                if (srcOffset <= b.sourceSeconds || i + 2 == warpMap.points.size())
+                {
+                    const double ds = b.sourceSeconds - a.sourceSeconds;
+                    const double f = ds > 1.0e-9 ? jlimit (0.0, 1.0, (srcOffset - a.sourceSeconds) / ds) : 0.0;
+                    return a.outputSeconds + f * (b.outputSeconds - a.outputSeconds);
+                }
+            }
+            return warpMap.outputSpanSeconds;
+        };
 
         const auto firstSample = (juce::int64) std::llround (winStart * sample->sampleRate);
         const auto count = (int) juce::jlimit<juce::int64> (
             0, std::numeric_limits<int>::max(),
-            (juce::int64) std::llround (winLen * sample->sampleRate));
+            (juce::int64) std::llround (sourceSpan * sample->sampleRate));
         const auto windowBuffer = sample->readRange (firstSample, count);
         const auto spans = audioedit::findSilentSpans (windowBuffer, sample->sampleRate);
         auto track = clip.getParent().getParent();
 
-        // Collect the timeline ranges first, clipped to what this clip actually
-        // plays, then apply them BACK TO FRONT: each removal shifts the clips
-        // after it in the list, and a forward pass would work on stale spans.
+        // Collect the timeline ranges first (mapped back from source seconds to
+        // clip output seconds, and repeated across loop cycles if looped), then
+        // apply them BACK TO FRONT.
         std::vector<std::pair<double, double>> ranges;
-        for (const auto& sp : spans)
+        const int numCycles = loopSec > 1.0e-9 ? jmax (1, (int) std::ceil (winLen / loopSec)) : 1;
+        for (int cyc = 0; cyc < numCycles; ++cyc)
         {
-            const double from = jmax (0.0, sp.start);
-            const double to   = jmin (winLen, sp.end);
-            if (to - from < 0.05)
-                continue;   // too short to be worth an edit after clipping
-            ranges.push_back ({ clipStart + from, clipStart + to });
+            const double cycStart = cyc * (loopSec > 1.0e-9 ? loopSec : winLen);
+            const double cycEnd   = jmin (winLen, cycStart + effectiveOutSpan);
+            for (const auto& sp : spans)
+            {
+                const double from = jlimit (0.0, cycEnd - cycStart, sourceToOutput (sp.start));
+                const double to   = jlimit (0.0, cycEnd - cycStart, sourceToOutput (sp.end));
+                if (to - from < 0.05)
+                    continue;   // too short to be worth an edit after clipping
+                ranges.push_back ({ clipStart + cycStart + from, clipStart + cycStart + to });
+            }
         }
 
         if (ranges.empty())
@@ -4309,7 +4404,7 @@ namespace dishsoap
                 const double t = snapTime (atSeconds, false);
                 model.undo.beginNewTransaction ("Split clip");
                 if (auto right = model.splitClip (clip, t); right.isValid())
-                    selectedClip = right;
+                    selectOnlyClip (right);
                 return true;
             }
 
@@ -4361,10 +4456,7 @@ namespace dishsoap
 
         if (target.isValid())
             if (auto right = model.splitClip (target, playheadSeconds); right.isValid())
-            {
-                selectedClip = right;
-                repaint();
-            }
+                selectOnlyClip (right);
     }
 
     void TimelineView::duplicateSelectedClip()
@@ -4375,8 +4467,9 @@ namespace dishsoap
             auto dup = model.duplicateClipCopy (selectedClip);
             model.applyAutoCrossfades (selectedClip.getParent().getParent());
             if (dup.isValid())
-                selectedClip = dup;
-            repaint();
+                selectOnlyClip (dup);
+            else
+                repaint();
         }
     }
 
@@ -4478,8 +4571,9 @@ namespace dishsoap
     {
         if (selectedClip.isValid())
         {
+            selectedClips.removeAllInstancesOf (selectedClip);
             model.rippleDeleteClip (selectedClip);
-            selectedClip = ValueTree();
+            selectedClip = selectedClips.isEmpty() ? ValueTree() : selectedClips.getFirst();
             repaint();
         }
     }
@@ -4626,29 +4720,47 @@ namespace dishsoap
     {
         if (! selectedClip.isValid() && selectedClips.isEmpty())
             return;
-        auto nudgeOne = [&] (juce::ValueTree c)
+        auto stepForQuarter = [&] (double q)
         {
-            if (! c.isValid()) return;
-            const double start = model.clipStartSeconds (c);
-            const double q = model.secondsToBeats (start);
             const int n = (int) (sizeof (kSnap) / sizeof (kSnap[0]));
             const auto& option = kSnap[(size_t) jlimit (0, n - 1, snapIndex)];
-            const double stepQ = ! snapEnabled() ? model.timeSignatureMap().quartersPerBeatAt (q)
-                               : option.bar ? model.timeSignatureMap().quartersPerBarAt (q)
-                               : option.quarters;
-            model.moveClip (c, model.beatsToSeconds (jmax (0.0, q + dir * stepQ)));
-            model.applyAutoCrossfades (c.getParent().getParent());
+            return ! snapEnabled() ? model.timeSignatureMap().quartersPerBeatAt (q)
+                 : option.bar      ? model.timeSignatureMap().quartersPerBarAt (q)
+                                   : option.quarters;
         };
 
         if (selectedClips.size() > 1)
         {
+            double minQ = std::numeric_limits<double>::max();
+            for (const auto& c : selectedClips)
+                if (c.isValid())
+                    minQ = jmin (minQ, model.secondsToBeats (model.clipStartSeconds (c)));
+            if (minQ == std::numeric_limits<double>::max())
+                return;
+            const double deltaQ = jmax (-minQ, dir * stepForQuarter (minQ));
+            if (std::abs (deltaQ) <= 1.0e-12)
+                return;
+
             model.undo.beginNewTransaction ("Nudge clips");
-            for (auto& c : selectedClips) nudgeOne (c);
+            juce::Array<ValueTree> touched;
+            for (auto& c : selectedClips)
+            {
+                if (! c.isValid()) continue;
+                const double q = model.secondsToBeats (model.clipStartSeconds (c));
+                model.moveClip (c, model.beatsToSeconds (jmax (0.0, q + deltaQ)));
+                if (auto tr = c.getParent().getParent(); tr.isValid() && ! touched.contains (tr))
+                    touched.add (tr);
+            }
+            for (auto& tr : touched)
+                model.applyAutoCrossfades (tr);
         }
-        else
+        else if (selectedClip.isValid())
         {
             model.undo.beginNewTransaction ("Nudge clip");
-            nudgeOne (selectedClip);
+            const double q = model.secondsToBeats (model.clipStartSeconds (selectedClip));
+            const double stepQ = stepForQuarter (q);
+            model.moveClip (selectedClip, model.beatsToSeconds (jmax (0.0, q + dir * stepQ)));
+            model.applyAutoCrossfades (selectedClip.getParent().getParent());
         }
         repaint();
     }
@@ -5239,7 +5351,7 @@ namespace dishsoap
             // Comp-takes toggle (audio tracks with stashed takes): "Tn".
             if (auto tb = takesBadge (row); ! tb.isEmpty())
             {
-                const bool open = takesExpanded.count (row.trackIndex) > 0;
+                const bool open = takesExpanded.count (track[ids::id].toString()) > 0;
                 g.setColour (open ? c::accent : c::surface3);
                 g.fillRoundedRectangle (tb, 3.0f);
                 g.setColour (open ? c::accentInk : c::dim);
@@ -5275,7 +5387,7 @@ namespace dishsoap
                 // A opens the track's automation lanes. It also shows red while
                 // the track is in a mode that writes automation, so that is
                 // visible from here even with the lanes closed.
-                const bool open = autoOpen.count (row.trackIndex) > 0;
+                const bool open = autoOpen.count (track[ids::id].toString()) > 0;
                 const auto mode = ProjectModel::getTrackAutoMode (track);
                 const bool writing = mode == ProjectModel::AutoMode::touch
                                   || mode == ProjectModel::AutoMode::latch

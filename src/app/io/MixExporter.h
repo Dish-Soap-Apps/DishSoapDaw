@@ -118,7 +118,7 @@ namespace dishsoap
                 mix = resampleBuffer (mix, sampleRate, writeRate);
 
             if (! (ogg  ? writeOgg  (mix, writeRate, outFile, oggQuality, metadata)
-                 : flac ? writeFlac (mix, writeRate, outFile, bitDepth, metadata)
+                 : flac ? writeFlac (mix, writeRate, outFile, bitDepth, metadata, dither)
                         : writeWav  (mix, writeRate, outFile, bitDepth, dither, metadata)))
             {
                 failed = true;
@@ -526,7 +526,7 @@ namespace dishsoap
                 if (std::abs (writeRate - sampleRate) > 0.5)
                     mix = resampleBuffer (mix, sampleRate, writeRate);
                 if (! (ogg  ? writeOgg  (mix, writeRate, stems[(size_t) i].file, oggQuality)
-                     : flac ? writeFlac (mix, writeRate, stems[(size_t) i].file, bitDepth)
+                     : flac ? writeFlac (mix, writeRate, stems[(size_t) i].file, bitDepth, {}, dither)
                             : writeWav  (mix, writeRate, stems[(size_t) i].file, bitDepth, dither)))
                     failed = true;
                 else
@@ -797,7 +797,7 @@ namespace dishsoap
             return params.ogg ? writeOgg (buffer, rate, file, params.oggQuality,
                                           params.metadata)
                  : params.flac ? writeFlac (buffer, rate, file, params.bitDepth,
-                                            params.metadata)
+                                            params.metadata, params.dither)
                                : writeWav (buffer, rate, file, params.bitDepth,
                                            params.dither, params.metadata);
         }

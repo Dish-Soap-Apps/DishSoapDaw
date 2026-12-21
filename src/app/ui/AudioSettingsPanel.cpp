@@ -210,6 +210,8 @@ namespace dishsoap
             const int bars = id == 2 ? 1 : id == 3 ? 2 : id == 4 ? 4 : 0;
             settings.setCountInBars (bars);
             engine.setCountInBars (bars);
+            if (onRecordingSettingsChanged)
+                onRecordingSettingsChanged();
         };
 
         addAndMakeVisible (bitDepthLabel);

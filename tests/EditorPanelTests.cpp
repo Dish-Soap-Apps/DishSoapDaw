@@ -126,6 +126,16 @@ TEST_CASE ("The MIDI editor toolbar leaves no gaps for hidden controls", "[edito
         checkNoGaps (panel, "drum grid");
 
         model.setEditorMode (track, "piano");
+        // Narrow toolbar width: Scale Root and Scale Mode ComboBoxes stay visible
+        // (rank 0) rather than vanishing into a button-only overflow menu.
+        panel.setSize (520, 420);
+        int visibleBoxes = 0;
+        for (int i = 0; i < panel.getNumChildComponents(); ++i)
+            if (auto* box = dynamic_cast<juce::ComboBox*> (panel.getChildComponent (i)))
+                if (box->isVisible() && ! box->getBounds().isEmpty())
+                    ++visibleBoxes;
+        CHECK (visibleBoxes >= 3);   // grid + scale root + scale mode
+
         panel.setClips ({}, {});   // closing the clip hides Chord, Melody and Arp
         CHECK_FALSE (chord->isVisible());
         checkNoGaps (panel, "clip closed");

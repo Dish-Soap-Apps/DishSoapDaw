@@ -1495,6 +1495,10 @@ namespace dishsoap
                 model, settings, track, description, pluginHost.slotFor (description), {},
                 [this] (ValueTree node) { settleNewPluginPlacement (node); });
         };
+        inspector.onPresetDropped = [this] (juce::ValueTree track, juce::File presetFile)
+        {
+            loadPresetOntoTrack (track, presetFile);
+        };
 
         // Draggable dividers. Drag resizes; double-click collapses/restores.
         addAndMakeVisible (browserResizer);
@@ -1781,6 +1785,10 @@ namespace dishsoap
 
             model.undo.beginNewTransaction ("Add to Dumpster");
             model.addLauncherSlot (clip, trackId, scene);
+            if (dockCollapsed)
+                setDockCollapsed (false);
+            if (dockSplit && ! isDockPanelDetached (2))
+                setDockSplit (false);
             setBottomTab (2);   // show it land in the grid
         };
 
@@ -2184,7 +2192,13 @@ namespace dishsoap
             if (abletonLink.isEnabled())
                 abletonLink.requestTempo (bpm);
         };
-        transportBar.onBpmChanged = applyTransportTempo;
+        transportBar.onBpmChanged = [this, applyTransportTempo] (double bpm)
+        {
+            const auto now = juce::Time::getMillisecondCounter();
+            if (lastTempoEditMs == 0 || now - lastTempoEditMs > 600)
+                model.undo.beginNewTransaction ("Tempo");
+            applyTransportTempo (bpm);
+        };
         transportBar.onTapTempo = [this, applyTransportTempo] (double bpm, int taps)
         {
             if (taps == 2)
@@ -3906,6 +3920,8 @@ namespace dishsoap
         // we're off in the Mix view, come back to Arrange so it's visible.
         if (currentView == ShellView::mix)
             setView (ShellView::arrange);
+        if (dockCollapsed && ! isDockPanelDetached (1))
+            setDockCollapsed (false);
         setBottomTab (1);
     }
 
@@ -7454,10 +7470,13 @@ namespace dishsoap
             voice.outputIndex = indexOf.count (outId) ? indexOf[outId] : -1;
             outputOf.push_back (voice.outputIndex);
 
-            // Sends (only the ones switched on reach the engine). A dry render
-            // takes none: a return fed by this track would otherwise leak its
-            // reverb back into the "clips only" bounce.
-            for (const auto send : dryTrack ? juce::ValueTree() : ProjectModel::getSends (track))
+            // Sends (only the ones switched on reach the engine). A dry render,
+            // a solo-gated track, or an excluded stem source takes none so its
+            // pre-fader sends cannot leak into a soloed mix or another track's stem.
+            const bool suppressSends = dryTrack
+                || (exportDirectTapTrack < 0 && soloGated)
+                || (exportSoloTrack >= 0 && (isOrdinarySource || isPluginOutputSource) && ! voice.audible);
+            for (const auto send : suppressSends ? juce::ValueTree() : ProjectModel::getSends (track))
             {
                 if (! (bool) send.getProperty (ids::on, true))
                     continue;
@@ -8186,6 +8205,33 @@ namespace dishsoap
                 ? pluginOutputSourceLatency[(size_t) i] + chainLat[(size_t) i]
                     + voice.pdcDelaySamples
                 : 0;
+        }
+        // Propagate upstream post-fader latency into buses and returns in
+        // topological render order so direct-tap stem exports and bus
+        // resampling trim the true cumulative latency.
+        std::vector<int> busInputLatency ((size_t) n, 0);
+        for (int i : state->renderOrder)
+        {
+            if (i < 0 || i >= n)
+                continue;
+            auto& voice = state->tracks[(size_t) i];
+            if (! delaySource[(size_t) i])
+                voice.captureLatencySamples = busInputLatency[(size_t) i]
+                                            + chainLat[(size_t) i]
+                                            + voice.pdcDelaySamples;
+            const int outLat = voice.captureLatencySamples;
+            if (voice.outputIndex >= 0 && voice.outputIndex < n)
+                busInputLatency[(size_t) voice.outputIndex] = juce::jmax (
+                    busInputLatency[(size_t) voice.outputIndex], outLat);
+            for (const auto& send : voice.sends)
+                if (send.destIndex >= 0 && send.destIndex < n)
+                    busInputLatency[(size_t) send.destIndex] = juce::jmax (
+                        busInputLatency[(size_t) send.destIndex], outLat);
+            for (const auto& slot : voice.plugins)
+                for (const auto& route : slot.outputRoutes)
+                    if (route.destIndex >= 0 && route.destIndex < n)
+                        busInputLatency[(size_t) route.destIndex] = juce::jmax (
+                            busInputLatency[(size_t) route.destIndex], outLat);
         }
 
         // Master fixed strip runs before freely ordered master inserts.
@@ -10098,9 +10144,14 @@ namespace dishsoap
             return true;
         }
 
-        // When the MIDI editor view is open, note-edit keys target the piano roll
-        // instead of the timeline's clip operations.
-        const bool editing = currentView == ShellView::edit && editor.pianoVisible();
+        // When the MIDI editor is open as the Edit view OR currently holds
+        // keyboard focus (in the Arrange dock or a detached dock window),
+        // note-edit keys target the piano roll instead of the timeline.
+        const auto* focused = juce::Component::getCurrentlyFocusedComponent();
+        const bool editorFocused = focused != nullptr
+                                && (focused == &editor || editor.isParentOf (focused));
+        const bool editing = editor.pianoVisible()
+                          && (currentView == ShellView::edit || editorFocused);
 
         // Cmd+K: the command palette. Chosen over Cmd+P (print) and Cmd+Shift+P
         // (which collides with nothing here but is two modifiers for a thing
@@ -10194,10 +10245,15 @@ namespace dishsoap
             return true;
         }
 
-        if (key == KeyPress::deleteKey || key == KeyPress::backspaceKey)
+        const auto deleteMods = key.getModifiers();
+        const bool isDeleteKey =
+            (key.getKeyCode() == KeyPress::deleteKey || key.getKeyCode() == KeyPress::backspaceKey)
+            && ! deleteMods.isCommandDown() && ! deleteMods.isCtrlDown()
+            && ! deleteMods.isAltDown();
+        if (isDeleteKey)
         {
-            if (editing)                                editor.deleteSelectedNotes();
-            else if (key.getModifiers().isShiftDown())  timeline.rippleDeleteSelectedClip();
+            if (editing)                        editor.deleteSelectedNotes();
+            else if (deleteMods.isShiftDown())  timeline.rippleDeleteSelectedClip();
             else                                        timeline.deleteSelectedClip();
             return true;
         }
@@ -12228,7 +12284,6 @@ namespace dishsoap
             [this] (int target, bool tap) { setStemExportTarget (target, tap); },
             0.0, TailMode::autoDetect);
         const bool finished = job.runThread();
-        const int latencySamples = engine.getLastExportTrackTapLatencySamples();
         setStemExportTarget (-1, false);
         exportTapPreFader = false;
         exporting.store (false);
@@ -12254,14 +12309,10 @@ namespace dishsoap
             return;
         }
         const double renderedLength = sample != nullptr ? sample->lengthSeconds : length;
-        const double latencySeconds = juce::jlimit (
-            0.0, juce::jmax (0.0, renderedLength - 1.0 / rate),
-            latencySamples / rate);
-        const double audibleLength = renderedLength - latencySeconds;
 
         model.undo.beginNewTransaction ("Freeze track");
         auto frozenClip = model.freezeTrackWithAudio (
-            track, wav, audibleLength, latencySeconds);
+            track, wav, renderedLength, 0.0);
         if (! frozenClip.isValid())
         {
             wav.deleteFile();
@@ -12456,7 +12507,6 @@ namespace dishsoap
             [this] (int target, bool tap) { setStemExportTarget (target, tap); },
             from, TailMode::autoDetect);
         const bool finished = job.runThread();
-        const int latencySamples = engine.getLastExportTrackTapLatencySamples();
 
         setStemExportTarget (-1, false);
         exportClipFilterTrack = -1;
@@ -12487,11 +12537,7 @@ namespace dishsoap
             return;
         }
         const double renderedLength = rendered != nullptr ? rendered->lengthSeconds : to - from;
-        const double latencySeconds = juce::jlimit (
-            0.0, juce::jmax (0.0, renderedLength - 1.0 / rate),
-            latencySamples / rate);
-        const double audibleLength = renderedLength - latencySeconds;
-        if (audibleLength <= 0.0)
+        if (renderedLength <= 0.0)
         {
             wav.deleteFile();
             statusLabel.setText ("Bounce produced no usable audio; the original clips were unchanged.",
@@ -12501,7 +12547,7 @@ namespace dishsoap
 
         model.undo.beginNewTransaction ("Bounce selection in place");
         auto bounced = model.replaceClipsWithBounce (
-            selection, wav, from, audibleLength, latencySeconds);
+            selection, wav, from, renderedLength, 0.0);
         if (! bounced.isValid())
         {
             wav.deleteFile();
@@ -12644,6 +12690,7 @@ namespace dishsoap
         panel->onOpenAbout = [this] { openAbout(); };
         panel->onAudioSettingsChanged = [this]
         {
+            transportBar.setCountIn (settings.getCountInBars() > 0);
             updateMonitorRouting();
             updateCueRouting();
             rebuildEngineState();
@@ -12654,6 +12701,14 @@ namespace dishsoap
             statusLabel.setText ("Samples folder updated.", juce::dontSendNotification);
         };
         panel->onAgentAccessChanged = [this] { applyAgentAccessSetting(); };
+        panel->onUndoDepthChanged = [this] (int depth)
+        {
+            if (depth > 0)
+                model.undo.setMaxNumberOfStoredUnits (depth * 4096, depth);
+            else
+                model.undo.setMaxNumberOfStoredUnits (ProjectModel::undoUnitsKept,
+                                                      ProjectModel::undoStepsKept);
+        };
 
         // Interface scale applies to the whole desktop scale factor, so every
         // window (including detached plugin editors) follows it.
@@ -12673,6 +12728,9 @@ namespace dishsoap
             redockAllDockPanels();
             timeline.setFollowMode (TimelineView::FollowMode::off);
             engine.setCountInBars (settings.getCountInBars());
+            transportBar.setCountIn (settings.getCountInBars() > 0);
+            model.undo.setMaxNumberOfStoredUnits (ProjectModel::undoUnitsKept,
+                                                  ProjectModel::undoStepsKept);
             updateMetronomeSettings();
             refreshMidiClockOutput();
             refreshMidiClockInput();

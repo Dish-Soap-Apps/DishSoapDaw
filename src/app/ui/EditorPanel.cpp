@@ -945,7 +945,9 @@ namespace dishsoap
     {
         juce::PopupMenu menu;
         for (int id : overflowIds)
-            if (auto* button = dynamic_cast<juce::Button*> (controlForId (id)))
+        {
+            auto* control = controlForId (id);
+            if (auto* button = dynamic_cast<juce::Button*> (control))
             {
                 const auto label = [id, button]
                 {
@@ -964,6 +966,22 @@ namespace dishsoap
                 menu.addItem (label, button->isEnabled(), false,
                               [button] { button->triggerClick(); });
             }
+            else if (auto* box = dynamic_cast<juce::ComboBox*> (control))
+            {
+                juce::PopupMenu sub;
+                for (int i = 0; i < box->getNumItems(); ++i)
+                {
+                    const int itemId = box->getItemId (i);
+                    sub.addItem (box->getItemText (i), box->isEnabled(),
+                                 box->getSelectedId() == itemId,
+                                 [box, itemId] { box->setSelectedId (itemId, juce::sendNotification); });
+                }
+                const auto label = id == toolbar_id::scaleRoot ? juce::String ("Scale root")
+                                 : id == toolbar_id::scaleMode ? juce::String ("Scale mode")
+                                 : box->getTitle().isNotEmpty() ? box->getTitle() : box->getText();
+                menu.addSubMenu (label, sub, box->isEnabled());
+            }
+        }
 
         // Settings that were only on a right-click of their button. They open
         // against this button, since their own may be in this menu too.
@@ -1051,8 +1069,8 @@ namespace dishsoap
             { toolbar_id::snap, 76, 1 },
             { toolbar_id::view, 52, 3 },
             { toolbar_id::step, 46, 3 },
-            { toolbar_id::scaleRoot, 58, 1 },
-            { toolbar_id::scaleMode, 88, 1 },
+            { toolbar_id::scaleRoot, 58, 0 },
+            { toolbar_id::scaleMode, 88, 0 },
             { toolbar_id::quantize, 80, 2 },
             { toolbar_id::chord,  56, 4 },
             { toolbar_id::melody, 62, 4 },

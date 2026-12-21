@@ -200,11 +200,14 @@ namespace dishsoap
         const int padNote = map.getChild (lane)[ids::note];
         const double step = gridStep();
         const double clickT = viewStart + (double) (e.position.x - padNameWidth) / pxPerSecond;
-        // Which cell you clicked, then where that cell WRITES - the two differ
-        // once the grid swings, so the column index comes from the straight
-        // grid and the time comes from the swung one.
-        const double cellIdx = std::floor (clickT / step);
-        const double cellT   = music::swungSlotTime (cellIdx, step, gridSwing);
+        // Match the painted swung column dividers: cell `cellIdx` spans
+        // [swungSlotTime(cellIdx), swungSlotTime(cellIdx + 1)).
+        double cellIdx = std::floor (clickT / step);
+        while (music::swungSlotTime (cellIdx, step, gridSwing) > clickT)
+            cellIdx -= 1.0;
+        while (music::swungSlotTime (cellIdx + 1.0, step, gridSwing) <= clickT)
+            cellIdx += 1.0;
+        const double cellT = music::swungSlotTime (cellIdx, step, gridSwing);
 
         // Find this pad's note in the cell, if any. A note belongs to the cell
         // whose swung slot it is nearest to, which is exactly what the snap
@@ -592,13 +595,22 @@ namespace dishsoap
         if (lane.isEmpty()) return;
 
         model.undo.beginNewTransaction ("Shift lane");
+        const int totalSlots = jmax (1, (int) std::llround (winLen / step));
+        const double firstSlot = std::floor (winStart / step);
         for (auto& n : lane)
         {
-            const double rel = model.noteStartSeconds (n) - winStart + stepsRight * step;
-            // Wrap rather than run off the end: a shifted pattern must still be
-            // the same number of hits.
-            const double wrapped = rel - std::floor (rel / winLen) * winLen;
-            model.moveNote (n, (int) n[ids::note], winStart + wrapped);
+            const double s = model.noteStartSeconds (n);
+            const double snappedT = music::snapToSwungGrid (s, step, gridSwing);
+            const double micro = s - snappedT;
+            double slot = std::floor (snappedT / step);
+            while (music::swungSlotTime (slot, step, gridSwing) > snappedT + 1.0e-7)
+                slot -= 1.0;
+            while (music::swungSlotTime (slot + 1.0, step, gridSwing) <= snappedT + 1.0e-7)
+                slot += 1.0;
+            const int localSlot = (int) std::llround (slot - firstSlot);
+            const int shiftedLocal = ((localSlot + stepsRight) % totalSlots + totalSlots) % totalSlots;
+            const double newT = music::swungSlotTime (firstSlot + (double) shiftedLocal, step, gridSwing) + micro;
+            model.moveNote (n, (int) n[ids::note], jmax (winStart, newT));
         }
     }
 

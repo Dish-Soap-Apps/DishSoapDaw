@@ -178,6 +178,7 @@ namespace dishsoap
         juce::String tagFilter;                // empty = all tags
         std::vector<RowItem> rows;
         int lastAuditionedRow = -1;
+        int autoAuditionedRow = -1;            // row just started by Auto on this click
         int lastRowWidth = 0;                  // cached in paint, for play-button hit area
 
         juce::Label      folderLabel;

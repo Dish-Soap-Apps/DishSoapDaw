@@ -329,7 +329,12 @@ namespace dishsoap
         if (k == KeyPress ('z', ModifierKeys::commandModifier, 0)) { doUndo(); return true; }
         if (k == KeyPress ('z', ModifierKeys::commandModifier | ModifierKeys::shiftModifier, 0))
             { doRedo(); return true; }
-        if (k == KeyPress ('s', ModifierKeys::commandModifier, 0)) { save(); return true; }
+        if (k == KeyPress ('s', ModifierKeys::commandModifier, 0))
+        {
+            if (saveBtn.isEnabled())
+                save();
+            return true;
+        }
         if (k == KeyPress ('v', ModifierKeys::commandModifier, 0))
         {
             const auto copied = readAudioClipboard (formats);
@@ -915,6 +920,8 @@ namespace dishsoap
     void AudioEditorComponent::save()
     {
         auto& d = doc();
+        if (d.buffer.getNumSamples() <= 0)
+            return;
         if (d.file == File() || ! audio_document::canOverwrite (d.encoding, d.file))
         {
             saveAsInteractive();

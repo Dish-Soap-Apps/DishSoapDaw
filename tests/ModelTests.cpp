@@ -17268,3 +17268,224 @@ TEST_CASE ("Stem export includes instruments that can play without clips", "[exp
     CHECK (names (1) == "Bus [bus], Reverb [bus]");
     CHECK (names (2) == "Bass, Bus [bus], Lead, Reverb [bus], Beats pattern [if audible]");
 }
+
+TEST_CASE ("MIDI export preserves full authored note length for non-ratcheted notes", "[model][export][midi]")
+{
+    ProjectModel model;
+    auto track = model.addMidiTrack ("Lead");
+    const auto srcId = model.addMidiSource();
+    auto src = model.getSourceById (srcId);
+    // 1.0 quarter note (ratchet = 1) + 1.0 quarter note with ratchet = 2
+    model.addNoteBeats (src, 60, 0.0, 1.0, 0.8f);
+    auto ratcheted = model.addNoteBeats (src, 64, 2.0, 1.0, 0.8f);
+    model.setNoteRatchet (ratcheted, 2);
+    model.addClip (track, srcId, 0.0, model.beatsToSeconds (4.0), "Part");
+
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getNonexistentChildFile ("dishsoap-midi-full-length", ".mid");
+    REQUIRE (midiexport::writeProject (model, file));
+
+    juce::FileInputStream in (file);
+    REQUIRE (in.openedOk());
+    juce::MidiFile mf;
+    REQUIRE (mf.readFrom (in));
+    const double ppq = (double) mf.getTimeFormat();
+    REQUIRE (ppq > 0.0);
+
+    double c4On = -1.0, c4Off = -1.0;
+    int e4Count = 0;
+    for (int t = 0; t < mf.getNumTracks(); ++t)
+    {
+        const auto* seq = mf.getTrack (t);
+        for (int i = 0; i < seq->getNumEvents(); ++i)
+        {
+            const auto& msg = seq->getEventPointer (i)->message;
+            const double beats = msg.getTimeStamp() / ppq;
+            if (msg.isNoteOn() && msg.getNoteNumber() == 60) c4On = beats;
+            if (msg.isNoteOff() && msg.getNoteNumber() == 60) c4Off = beats;
+            if (msg.isNoteOn() && msg.getNoteNumber() == 64) ++e4Count;
+        }
+    }
+    CHECK (c4On == Approx (0.0));
+    CHECK (c4Off == Approx (1.0));   // exact 100%, NOT 0.9!
+    CHECK (e4Count == 2);
+    file.deleteFile();
+}
+
+TEST_CASE ("Audio clip tempo anchors use local tempo at clip start across tempo changes",
+           "[model][tempo]")
+{
+    ProjectModel model;
+    model.setBpm (120.0);
+    model.addTempoPoint (4.0, 90.0);   // 90 BPM from beat 4 onward
+    auto track = model.tracks().getChild (0);
+    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/local-tempo.wav"));
+    const double afterChange = model.beatsToSeconds (6.0);
+
+    auto clip = model.addClip (track, srcId, afterChange, 2.0, "Late clip");
+    CHECK ((double) clip[ids::originalBpm] == Approx (90.0));
+
+    model.setClipFollowTempo (clip, false);
+    model.setClipFollowTempo (clip, true);
+    CHECK ((double) clip[ids::originalBpm] == Approx (90.0));
+
+    // Launcher slot without originalBpm falls back to local tempo when placed.
+    auto slot = model.addLauncherSlot (clip, track[ids::id].toString(), 0);
+    slot.removeProperty (ids::originalBpm, nullptr);
+    auto placed = model.placeLauncherSlot (slot, track, afterChange, true);
+    REQUIRE (placed.isValid());
+    CHECK ((double) placed[ids::originalBpm] == Approx (90.0));
+}
+
+TEST_CASE ("Looped audio split keeps phase and disables looping on mid-cycle right halves",
+           "[model][split][loop]")
+{
+    ProjectModel model;
+    auto track = model.tracks().getChild (0);
+    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/loop-split.wav"));
+    // 6 s clip with a 2 s loop (3 cycles), followTempo off so source == output 1:1.
+    auto clip = model.addClip (track, srcId, 0.0, 6.0, "Loop");
+    model.setClipFollowTempo (clip, false);
+    model.setClipLoopLengthSeconds (clip, 2.0);
+
+    SECTION ("exact loop-boundary split preserves phase 0 and keeps looping")
+    {
+        auto right = model.splitClip (clip, 2.0);
+        REQUIRE (right.isValid());
+        CHECK (model.clipOffsetSeconds (right) == Approx (0.0));
+        CHECK (model.clipLoopLengthSeconds (right) == Approx (2.0));
+    }
+
+    SECTION ("mid-cycle split folds audio phase and clears loopLength on right half")
+    {
+        auto right = model.splitClip (clip, 3.0);   // 1 s into 2nd cycle
+        REQUIRE (right.isValid());
+        CHECK (model.clipOffsetSeconds (right) == Approx (1.0));
+        CHECK (model.clipLoopLengthSeconds (right) == Approx (0.0));
+    }
+}
+
+TEST_CASE ("Auto-crossfade clears sole/boundary auto fades, preserves manual fades and clamps overlap",
+           "[model][crossfade]")
+{
+    ProjectModel model;
+    auto track = model.tracks().getChild (0);
+    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/xfade.wav"));
+    auto a = model.addClip (track, srcId, 0.0, 4.0, "A");
+    auto b = model.addClip (track, srcId, 1.0, 0.5, "B");   // completely inside A!
+
+    // Overlap exceeds B's length (3.0 s > 0.5 s): must clamp to 0.5 s.
+    model.applyAutoCrossfades (track);
+    CHECK (model.clipFadeOutSeconds (a) == Approx (0.5));
+    CHECK (model.clipFadeInSeconds  (b) == Approx (0.5));
+
+    // Removing B leaves A as sole clip: its stale autoFadeOut must clear.
+    model.removeClip (b);
+    model.applyAutoCrossfades (track);
+    CHECK (model.clipFadeOutSeconds (a) == Approx (0.0));
+    CHECK_FALSE ((bool) a.getProperty (ids::autoFadeOut, false));
+
+    // Manual fade is NOT overwritten when a new clip overlaps.
+    model.setClipFades (a, 0.0, 0.25, false);
+    auto c = model.addClip (track, srcId, 3.0, 2.0, "C");
+    model.applyAutoCrossfades (track);
+    CHECK (model.clipFadeOutSeconds (a) == Approx (0.25));   // manual fade preserved
+    CHECK (model.clipFadeInSeconds  (c) == Approx (1.0));    // auto fade applied to C
+}
+
+TEST_CASE ("insertTime and removeTime shift and cut Master track automation",
+           "[model][automation][master]")
+{
+    ProjectModel model;
+    model.setBpm (120.0);
+    auto lane = model.getOrCreateLane (model.master(), ids::masterGainDb);
+    model.addAutomationPoint (lane, 0.0, 0.0f);
+    model.addAutomationPoint (lane, 2.0, -6.0f);
+    model.addAutomationPoint (lane, 4.0, -12.0f);
+
+    // Insert 1.0 s (2 beats) at t = 1.0 s -> points at 2.0 and 4.0 move to 3.0 and 5.0.
+    model.insertTime (1.0, 1.0);
+    REQUIRE (lane.getNumChildren() == 3);
+    CHECK (model.pointTimeSeconds (lane.getChild (0)) == Approx (0.0));
+    CHECK (model.pointTimeSeconds (lane.getChild (1)) == Approx (3.0));
+    CHECK (model.pointTimeSeconds (lane.getChild (2)) == Approx (5.0));
+
+    // Cut [1.0, 3.0) -> point at 5.0 moves back to 3.0, join at 1.0 has -6 dB.
+    model.removeTime (1.0, 3.0);
+    CHECK (model.pointTimeSeconds (lane.getChild (lane.getNumChildren() - 1)) == Approx (3.0));
+}
+
+TEST_CASE ("pasteClipboard skips VCA and Folder tracks and glueClips preserves score metadata",
+           "[model][clipboard][glue][score]")
+{
+    ProjectModel model;
+    auto midiTrack = model.addMidiTrack ("Keys");
+    auto vca = model.addVcaTrack ("VCA");
+    auto folder = model.addFolderTrack ("Folder");
+    const auto srcId = model.addMidiSource();
+    auto src = model.getSourceById (srcId);
+    auto note = model.addNoteBeats (src, 60, 0.0, 1.0, 0.8f);
+    note.setProperty (ids::scoreVoice, 1, nullptr);
+    note.setProperty (ids::scoreStaff, 1, nullptr);
+    note.setProperty (ids::scoreBeamGroup, 7, nullptr);
+    note.setProperty (ids::scoreTuplets, "1:3:2", nullptr);
+    note.setProperty (ids::scoreSlurs, "4", nullptr);
+    note.setProperty (ids::scoreText, "dolce", nullptr);
+    note.setProperty (ids::scoreTextPlacement, "above", nullptr);
+    note.setProperty (ids::scoreArticulation, "staccato", nullptr);
+    note.setProperty (ids::scoreDynamic, "pp", nullptr);
+
+    auto c1 = model.addClip (midiTrack, srcId, 0.0, model.beatsToSeconds (2.0), "A");
+    auto c2 = model.addClip (midiTrack, srcId, model.beatsToSeconds (2.0), model.beatsToSeconds (2.0), "B");
+
+    // pasteClipboard must reject VCA and Folder tracks.
+    model.copyClipsToClipboard ({ c1 });
+    CHECK (model.pasteClipboard (vca, 0.0).isEmpty());
+    CHECK (model.pasteClipboard (folder, 0.0).isEmpty());
+
+    // glueClips preserves all 9 score notation properties.
+    auto glued = model.glueClips ({ c1, c2 });
+    REQUIRE (glued.isValid());
+    auto gluedNotes = ProjectModel::getNotes (model.getSourceById (glued[ids::contentRef]));
+    REQUIRE (gluedNotes.getNumChildren() == 2);
+    auto first = gluedNotes.getChild (0);
+    CHECK ((int) first[ids::scoreVoice] == 1);
+    CHECK ((int) first[ids::scoreStaff] == 1);
+    CHECK ((int) first[ids::scoreBeamGroup] == 7);
+    CHECK (first[ids::scoreTuplets].toString() == "1:3:2");
+    CHECK (first[ids::scoreSlurs].toString() == "4");
+    CHECK (first[ids::scoreText].toString() == "dolce");
+    CHECK (first[ids::scoreTextPlacement].toString() == "above");
+    CHECK (first[ids::scoreArticulation].toString() == "staccato");
+    CHECK (first[ids::scoreDynamic].toString() == "pp");
+}
+
+TEST_CASE ("compTakeRange and sliceAudioClipToNewTracks rebase clip automation and replaceClipRegion strips vocal edits",
+           "[model][automation][takes][vocal]")
+{
+    ProjectModel model;
+    auto track = model.tracks().getChild (0);
+    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/take-auto.wav"));
+    auto clip = model.addClip (track, srcId, 1.0, 4.0, "Take");
+    model.addClipAutomationPoint (clip, ids::gainDb.toString(), 2.0, -6.0f);
+
+    // sliceAudioClipToNewTracks rebases automation point at local 2.0s to 0.0s in slice starting at +2.0s.
+    std::vector<sliceplan::Segment> segs { { 0.0, 2.0, 36 }, { 2.0, 2.0, 37 } };
+    auto sliced = model.sliceAudioClipToNewTracks (clip, segs);
+    REQUIRE (sliced.size() == 2);
+    auto secondSlice = sliced[1].getChildWithName (ids::Clips).getChild (0);
+    auto lane = ProjectModel::getClipLane (secondSlice, ids::gainDb.toString());
+    REQUIRE (lane.isValid());
+    REQUIRE (lane.getNumChildren() == 1);
+    CHECK (model.clipAutomationPointSeconds (secondSlice, lane.getChild (0)) == Approx (0.0));
+
+    // replaceClipRegionWithRender strips stale VocalPitchEdits / VocalNoteStructure.
+    auto vocalClip = model.addClip (track, srcId, 0.0, 2.0, "Vox");
+    vocalClip.appendChild (juce::ValueTree (ids::VocalPitchEdits), nullptr);
+    vocalClip.appendChild (juce::ValueTree (ids::VocalNoteStructure), nullptr);
+    auto replaced = model.replaceClipRegionWithRender (
+        vocalClip, juce::File ("/tmp/dishsoap-test/rendered-vox.wav"), 0.0, 2.0);
+    REQUIRE (replaced.isValid());
+    CHECK_FALSE (replaced.getChildWithName (ids::VocalPitchEdits).isValid());
+    CHECK_FALSE (replaced.getChildWithName (ids::VocalNoteStructure).isValid());
+}

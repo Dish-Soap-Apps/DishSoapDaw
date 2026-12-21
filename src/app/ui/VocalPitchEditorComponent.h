@@ -81,7 +81,7 @@ namespace dishsoap
         void publishStatus (juce::String, bool projectChanged = false);
         void updateHover (const juce::MouseEvent&);
         std::optional<juce::Point<double>> editorPoint (
-            juce::Point<float>) const;
+            juce::Point<float>, bool clampToCanvas = false) const;
         const vocal_editor_frame::Frame* frame() const noexcept;
         juce::String lifecycleStatus (
             const vocal_editor_lifecycle::Snapshot&) const;

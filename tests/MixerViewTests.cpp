@@ -193,6 +193,36 @@ TEST_CASE ("Every mixer control is a full-size press target at every height", "[
         CHECK_FALSE (findControl (mixer, "Track 1 input trim")->isVisible());
         CHECK_FALSE (findControl (mixer, "Track 1 output routing")->isVisible());
         CHECK (findControl (mixer, "Track 1 left-channel pan")->isVisible());
+
+        // Clicking a send power dot must not destroy itself inside its own
+        // onClick handler, and Undo/Redo must keep the button title in sync.
+        mixer.setSections (true, true);
+        mixer.resized();
+        auto* sendPower = dynamic_cast<juce::TextButton*> (
+            findControl (mixer, "Turn off the send to Reverb"));
+        REQUIRE (sendPower != nullptr);
+        REQUIRE (sendPower->onClick != nullptr);
+        juce::Component::SafePointer<juce::TextButton> safePower (sendPower);
+        sendPower->onClick();
+        REQUIRE (safePower != nullptr);   // must survive its own click handler
+        auto sendNode = dishsoap::ProjectModel::getSends (audio).getChild (0);
+        REQUIRE (sendNode.isValid());
+        CHECK_FALSE ((bool) sendNode.getProperty (dishsoap::ids::on, true));
+        CHECK (safePower->getTitle() == "Turn on the send to Reverb");
+
+        REQUIRE (model.undo.undo());
+        REQUIRE (safePower != nullptr);
+        CHECK ((bool) sendNode.getProperty (dishsoap::ids::on, true));
+        CHECK (safePower->getTitle() == "Turn off the send to Reverb");
+
+        // Switching PFL updates the solo button label between "S" and "P" immediately.
+        auto* soloBtn = dynamic_cast<juce::TextButton*> (findControl (mixer, "Solo Track 1"));
+        REQUIRE (soloBtn != nullptr);
+        CHECK (soloBtn->getButtonText() == "S");
+        model.setTrackPfl (audio, true);
+        CHECK (soloBtn->getButtonText() == "P");
+        model.setTrackPfl (audio, false);
+        CHECK (soloBtn->getButtonText() == "S");
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
 }

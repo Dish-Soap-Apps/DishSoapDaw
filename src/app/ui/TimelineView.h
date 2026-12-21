@@ -588,6 +588,8 @@ namespace dishsoap
         // Loop/cycle region (ruler drag). Reported to the host via onLoopChanged.
         bool   loopOn = false;
         double loopStart = 0.0, loopEnd = 0.0, loopDragStart = 0.0;
+        bool   loopOrigOn = false;
+        double loopOrigStart = 0.0, loopOrigEnd = 0.0;
         TimeRangeSelection timeRange;
         double timeRangeDragStart = 0.0;
         music::TempoMap lastTempoMap; // prior map, to keep loop boundaries on the same beats
@@ -630,6 +632,7 @@ namespace dishsoap
         void updateMarqueeSelection (const juce::Rectangle<float>&);
 
         double dragOrigStart = 0, dragOrigLength = 0, dragOrigOffset = 0;
+        juce::ValueTree dragOrigClipCopy;      // unmutated clip snapshot for left-edge trim mapping
         double dragSnapAnchorOffset = 0.0;     // internal transient grabbed during a move
         bool dragSnapAnchorIsTransient = false;
         arrangement_snap::Kind dragSnapKind = arrangement_snap::Kind::none;
@@ -659,12 +662,18 @@ namespace dishsoap
         juce::ValueTree renameClip;
         juce::ValueTree renameTrack;   // set while renaming a track header
 
-        // trackIndex -> the params whose lanes are open, in display order.
-        // Absent or empty = the track's automation is closed.
-        std::map<int, juce::StringArray> autoOpen;
+        // trackId -> the params whose lanes are open, in display order.
+        // Keyed by stable track ID so deleting/inserting/reordering tracks
+        // never shifts open lanes or expanded takes onto neighbouring tracks.
+        std::map<juce::String, juce::StringArray> autoOpen;
 
         // Comp take lanes: tracks whose stashed takes are shown as lanes below.
-        std::set<int> takesExpanded;
+        std::set<juce::String> takesExpanded;
+        juce::String trackIdForIndex (int trackIndex) const
+        {
+            const auto track = model.tracks().getChild (trackIndex);
+            return track.isValid() ? track[ids::id].toString() : juce::String();
+        }
         struct TakeLane { int trackIndex; juce::ValueTree clip; int y; };
         std::vector<TakeLane> computeTakeLanes (const std::vector<Row>&) const;
         juce::Rectangle<float> takesBadge (const Row&) const;   // header toggle (if the track has takes)
