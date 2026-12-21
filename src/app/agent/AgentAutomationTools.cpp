@@ -392,6 +392,41 @@ namespace dishsoap::agent::tools
         const auto target = resolveTarget (c, args);
         if (! target.editable)
             fail ("The " + target.label + " lane cannot be written by agents; edit it in Dish Soap.");
+        if (args.has ("laneId"))
+        {
+            if (target.master)
+            {
+                if (target.control == "pan" || target.control == "mute" || target.control == "send"
+                    || target.paramRef == ids::gainDb.toString())
+                    fail ("The master bus automates its gain only (and its plug-ins).");
+            }
+            else if (target.paramRef == ids::masterGainDb.toString())
+            {
+                fail ("'" + target.paramRef + "' is a master-bus lane, not a track lane.");
+            }
+            if (target.control == "send")
+            {
+                if (! ProjectModel::getSends (target.owner)
+                          .getChildWithProperty (ids::dest, target.destId).isValid())
+                    fail ("'" + ownerName (target.owner) + "' has no send matching '" + target.paramRef + "'.");
+            }
+            else if (target.control == "plugin")
+            {
+                if (target.paramRef.startsWith ("pl_"))
+                {
+                    const auto node = c.model.getPluginNodeById (target.pluginId);
+                    if (! node.isValid() || node.getParent().getParent() != target.owner)
+                        fail ("Plug-in '" + target.pluginId + "' is not on " + ownerName (target.owner) + ".");
+                }
+                else if (! target.master)
+                {
+                    fail ("Built-in master plug-in lanes belong on Master, not on " + ownerName (target.owner) + ".");
+                }
+                if (const auto live = liveParameter (c, target.pluginId, target.parameterIndex))
+                    if (! live->automatable)
+                        fail ("'" + live->name + "' cannot be automated.");
+            }
+        }
         if (target.owner.hasType (ids::Track))
             if (ProjectModel::isTrackFrozen (target.owner))
                 fail ("Track '" + target.owner[ids::name].toString() + "' is frozen; it must be unfrozen first.");
@@ -415,6 +450,8 @@ namespace dishsoap::agent::tools
             {
                 if (target.control != "plugin")
                     fail (label + ": displayValue is for plug-in parameters; give value in " + target.unit + ".");
+                if (c.parameters == nullptr || target.parameterIndex < 0)
+                    fail (label + ": displayValue requires a loaded plug-in; give a normalised value instead.");
                 const auto text = point.raw ("displayValue").toString().trim();
                 const auto mapped = c.parameters->valueForText (target.pluginId, target.parameterIndex, text);
                 if (! mapped || ! std::isfinite (*mapped))

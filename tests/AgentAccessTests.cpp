@@ -2226,3 +2226,66 @@ TEST_CASE ("The default socket lives in a per-user folder", "[agent][socket]")
     CHECK (file.getParentDirectory().getFileName().startsWith ("dishsoap-"));
 }
 #endif
+
+TEST_CASE ("set_automation validates laneId targets and handles missing parameter bridge",
+           "[agent][tools][automation]")
+{
+    FakeHost host;
+    auto& m = host.project;
+    const auto track = m.tracks().getChild (0);
+    const auto trackId = track[ids::id].toString();
+    const auto plugin = addTestPlugin (m, track, "Fake Synth");
+    const auto pluginId = plugin[ids::id].toString();
+
+    auto setAuto = [&] (const juce::String& json)
+    {
+        return callTool (host, AccessLevel::readWrite, "set_automation", args (json));
+    };
+
+    // Master rejects track-only laneIds.
+    CHECK_FALSE (setAuto (R"({"track":"master","laneId":"pan","points":[{"beat":0,"value":0}]})").ok);
+    CHECK_FALSE (setAuto (R"({"track":"master","laneId":"mute","points":[{"beat":0,"value":1}]})").ok);
+    CHECK_FALSE (setAuto (R"({"track":"master","laneId":"gainDb","points":[{"beat":0,"value":0}]})").ok);
+    CHECK_FALSE (setAuto (R"({"track":"master","laneId":"send_missing","points":[{"beat":0,"value":-6}]})").ok);
+
+    // Tracks reject nonexistent send / plugin laneIds.
+    CHECK_FALSE (setAuto ("{\"track\":\"" + trackId + "\",\"laneId\":\"send_missing\",\"points\":[{\"beat\":0,\"value\":-6}]}").ok);
+    CHECK_FALSE (setAuto ("{\"track\":\"" + trackId + "\",\"laneId\":\"pl_missing_0\",\"points\":[{\"beat\":0,\"value\":0.5}]}").ok);
+
+    // displayValue without a parameter bridge fails cleanly instead of dereferencing null.
+    host.parameters.reset();
+    const auto noBridge = setAuto ("{\"track\":\"" + trackId + "\",\"laneId\":\"pl_" + pluginId
+                                   + "_0\",\"points\":[{\"beat\":0,\"displayValue\":\"50 %\"}]}");
+    CHECK_FALSE (noBridge.ok);
+}
+
+TEST_CASE ("edit_midi_notes quantization keeps notes strictly inside the clip window",
+           "[agent][tools][clips]")
+{
+    FakeHost host;
+    auto& m = host.project;
+    m.undo.beginNewTransaction();
+    m.addMidiTrack ("Lead");
+    m.undo.clearUndoHistory();
+    auto call = [&] (const char* tool, const juce::String& json)
+    {
+        return callTool (host, AccessLevel::readWrite, tool, args (json));
+    };
+
+    const auto clip = call ("add_midi_clip", R"({"track":"Lead","startBeat":0,"lengthBeats":4,
+        "notes":[{"pitch":60,"startBeat":3.92,"lengthBeats":0.08,"velocity":100}]})");
+    REQUIRE (clip.ok);
+    const auto clipId = prop (clip.value, "clipId").toString();
+
+    const auto quantized = call ("edit_midi_notes",
+        "{\"clipId\":\"" + clipId + "\",\"quantizeBeats\":0.25}");
+    REQUIRE (quantized.ok);
+
+    const auto details = callTool (host, AccessLevel::readOnly, "get_track_details",
+                                   args (R"({"track":"Lead"})"));
+    REQUIRE (details.ok);
+    const auto notes = prop (prop (details.value, "clips")[0], "notes");
+    REQUIRE (notes.getArray() != nullptr);
+    REQUIRE (notes.getArray()->size() == 1);
+    CHECK_THAT ((double) prop (notes[0], "startBeat"), WithinAbs (3.75, 1.0e-6));
+}

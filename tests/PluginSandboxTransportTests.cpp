@@ -12,6 +12,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <thread>
 
 using namespace dishsoap;
 using Catch::Approx;
@@ -1003,5 +1004,98 @@ TEST_CASE ("Plugin worker transforms MIDI without touching track audio")
     CHECK (audio.getSample (1, 511) == Approx (0.25f).margin (1.0e-6f));
     CHECK (midi.getNumEvents() > 0);
     CHECK (sandbox.getWorkerHeartbeat() >= 1);
+    sandbox.stop();
+}
+
+TEST_CASE ("Sandbox transport abandon and complete never leak ring slots under contention")
+{
+    auto shared = std::make_unique<dsp::PluginSandboxShared>();
+    dsp::initialisePluginSandboxShared (*shared);
+    dsp::PluginSandboxTransport host (*shared);
+    dsp::PluginSandboxTransport worker (*shared);
+
+    std::atomic<bool> stop { false };
+    std::thread workerThread ([&]
+    {
+        while (! stop.load (std::memory_order_acquire))
+        {
+            if (auto* slot = worker.claimNext())
+                worker.complete (*slot);
+            else
+                std::this_thread::yield();
+        }
+        while (auto* slot = worker.claimNext())
+            worker.complete (*slot);
+    });
+
+    auto payload = std::make_unique<dsp::SandboxPayload>();
+    payload->channels = 2;
+    payload->samples = 32;
+    for (std::uint64_t seq = 1; seq <= 2000; ++seq)
+    {
+        while (! host.submit (*payload, seq))
+        {
+            if (seq > 1) host.abandon (seq - 1);
+            std::this_thread::yield();
+        }
+        if ((seq & 1u) == 0)
+            host.abandon (seq);
+        else
+        {
+            auto out = std::make_unique<dsp::SandboxPayload>();
+            if (! host.consume (*out, seq))
+                host.abandon (seq);
+        }
+    }
+    host.abandon (2000);
+    stop.store (true, std::memory_order_release);
+    workerThread.join();
+
+    // Every slot must be empty (zero leaked slots).
+    for (const auto& slot : shared->slots)
+        CHECK (slot.state.load (std::memory_order_acquire)
+               == (std::uint32_t) dsp::SandboxSlotState::empty);
+}
+
+TEST_CASE ("Sandbox process drains in-flight realtime slot when switching to offline mode")
+{
+    const juce::File module (DISHSOAP_TEST_CLAP_PATH);
+    REQUIRE (module.existsAsFile());
+
+    plugin_sandbox::Configuration config;
+    config.description.name = "Dish Soap Test CLAP Gain";
+    config.description.descriptiveName = config.description.name;
+    config.description.pluginFormatName = "CLAP";
+    config.description.category = "Effect";
+    config.description.manufacturerName = "Dish Soap Tests";
+    config.description.version = "1.0.0";
+    config.description.fileOrIdentifier = module.getFullPathName();
+    config.description.uniqueId = juce::String ("org.dishsoap.tests.clap-gain").hashCode();
+    config.description.deprecatedUid = config.description.uniqueId;
+    config.description.numInputChannels = 2;
+    config.description.numOutputChannels = 2;
+    config.sampleRate = 48000.0;
+    config.maximumBlockSize = 64;
+    config.busesLayout.inputBuses.add (juce::AudioChannelSet::stereo());
+    config.busesLayout.outputBuses.add (juce::AudioChannelSet::stereo());
+
+    plugin_sandbox::Process sandbox (juce::File (DISHSOAP_PLUGIN_WORKER_TEST_PATH));
+    REQUIRE (sandbox.start (config, 10000).wasOk());
+
+    // Submit a realtime block leaving its response unconsumed in-flight, then switch to offline.
+    juce::AudioBuffer<float> audio (2, 64);
+    juce::MidiBuffer midi;
+    fill (audio, 0.8f);
+    (void) sandbox.processBlock (audio, midi);
+
+    sandbox.setOfflineMode (true);
+    REQUIRE (sandbox.prepareOfflinePass (1));
+    for (int block = 0; block < 10; ++block)
+    {
+        fill (audio, 0.8f);
+        midi.clear();
+        REQUIRE (sandbox.processBlock (audio, midi));
+        CHECK (audio.getSample (0, 0) == Approx (0.4f).margin (1.0e-6f));
+    }
     sandbox.stop();
 }

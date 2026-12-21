@@ -819,7 +819,17 @@ namespace dishsoap::agent::tools
             const double start = (double) note.getProperty (ids::start, 0.0);
             double newStart = start;
             if (grid > 0.0)
-                newStart = offset + std::round ((start - offset) / grid) * grid;
+            {
+                double rel = std::round ((start - offset) / grid) * grid;
+                if (rel < 0.0)
+                    rel = 0.0;
+                if (rel >= window - 1.0e-9)
+                {
+                    const double lastGrid = std::floor ((window - 1.0e-9) / grid) * grid;
+                    rel = lastGrid >= 0.0 ? lastGrid : std::max (0.0, window - 1.0e-6);
+                }
+                newStart = offset + rel;
+            }
             if (transpose != 0 || ! same (newStart, start))
             {
                 m.moveNoteBeats (note, pitch + transpose, std::max (0.0, newStart));

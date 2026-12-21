@@ -20,6 +20,8 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -73,10 +75,31 @@ namespace dishsoap
 
         struct ClapModule
         {
+            struct Registry
+            {
+                std::mutex mutex;
+                std::unordered_map<std::string, std::weak_ptr<ClapModule>> modules;
+            };
+
+            static Registry& registry()
+            {
+                static Registry instance;
+                return instance;
+            }
+
             static std::shared_ptr<ClapModule> open (const File& file, String& error)
             {
-                auto result = std::shared_ptr<ClapModule> (new ClapModule (file));
-                if (! result->library.open (moduleBinary (file).getFullPathName()))
+                const auto binaryPath = moduleBinary (file).getFullPathName();
+                const auto key = binaryPath.toStdString();
+
+                auto& reg = registry();
+                std::lock_guard<std::mutex> lock (reg.mutex);
+                if (const auto it = reg.modules.find (key); it != reg.modules.end())
+                    if (auto existing = it->second.lock())
+                        return existing;
+
+                auto result = std::shared_ptr<ClapModule> (new ClapModule (file, key));
+                if (! result->library.open (binaryPath))
                 {
                     error = "Could not open CLAP module";
                     return {};
@@ -105,22 +128,44 @@ namespace dishsoap
                     error = "CLAP module has no plugin factory";
                     return {};
                 }
+                result->registered = true;
+                reg.modules[key] = result;
                 return result;
             }
 
             ~ClapModule()
             {
-                if (initialised && entry != nullptr) entry->deinit();
+                if (registered)
+                {
+                    auto& reg = registry();
+                    std::lock_guard<std::mutex> lock (reg.mutex);
+                    if (initialised && entry != nullptr)
+                    {
+                        entry->deinit();
+                        initialised = false;
+                    }
+                    library.close();
+                    if (const auto it = reg.modules.find (registryKey);
+                        it != reg.modules.end() && it->second.expired())
+                        reg.modules.erase (it);
+                }
+                else
+                {
+                    if (initialised && entry != nullptr) entry->deinit();
+                }
             }
 
             File file;
+            std::string registryKey;
             DynamicLibrary library;
             const clap_plugin_entry_t* entry = nullptr;
             const clap_plugin_factory_t* factory = nullptr;
             bool initialised = false;
+            bool registered = false;
 
         private:
-            explicit ClapModule (File f) : file (std::move (f)) {}
+            ClapModule (File f, std::string key)
+                : file (std::move (f)), registryKey (std::move (key)) {}
         };
 
         struct Port
@@ -278,6 +323,10 @@ namespace dishsoap
                 midi2OutputConverter.reset();
                 currentSampleRate = sampleRate;
                 currentMaximumBlockSize = jmax (1, maximumBlockSize);
+                const int scratchSamples = jmax (4096, currentMaximumBlockSize);
+                silentInputScratch.setSize (1, scratchSamples, false, true, true);
+                silentInputScratch.clear();
+                discardOutputScratch.setSize (1, scratchSamples, false, true, true);
                 if (plugin->activate (plugin, sampleRate, 1u,
                                       (uint32_t) currentMaximumBlockSize))
                 {
@@ -291,7 +340,10 @@ namespace dishsoap
             {
                 if (processing)
                 {
+                    const auto prevThread = audioThread.exchange (
+                        Thread::getCurrentThreadId(), std::memory_order_release);
                     plugin->stop_processing (plugin);
+                    audioThread.store (prevThread, std::memory_order_release);
                     processing = false;
                 }
                 if (active)
@@ -305,32 +357,46 @@ namespace dishsoap
             {
                 midi2InputConverter.reset();
                 midi2OutputConverter.reset();
-                if (active) plugin->reset (plugin);
+                if (active)
+                {
+                    const auto prevThread = audioThread.exchange (
+                        Thread::getCurrentThreadId(), std::memory_order_release);
+                    plugin->reset (plugin);
+                    audioThread.store (prevThread, std::memory_order_release);
+                }
             }
 
             void processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi) override
             {
                 ScopedNoDenormals noDenormals;
-                if (lifecycleSuspended.load (std::memory_order_acquire))
+                if (lifecycleSuspended.load (std::memory_order_seq_cst))
                 {
                     buffer.clear();
                     return;
                 }
-                inProcess.store (true, std::memory_order_release);
-                if (lifecycleSuspended.load (std::memory_order_acquire))
+                inProcess.store (true, std::memory_order_seq_cst);
+                if (lifecycleSuspended.load (std::memory_order_seq_cst))
                 {
-                    inProcess.store (false, std::memory_order_release);
+                    inProcess.store (false, std::memory_order_seq_cst);
                     buffer.clear();
                     return;
                 }
-                if (! active || (! processing && ! (processing = plugin->start_processing (plugin))))
+                if (! active)
                 {
-                    inProcess.store (false, std::memory_order_release);
+                    inProcess.store (false, std::memory_order_seq_cst);
                     buffer.clear();
                     return;
                 }
 
                 audioThread.store (Thread::getCurrentThreadId(), std::memory_order_release);
+                if (! processing && ! (processing = plugin->start_processing (plugin)))
+                {
+                    audioThread.store ({}, std::memory_order_release);
+                    inProcess.store (false, std::memory_order_seq_cst);
+                    buffer.clear();
+                    return;
+                }
+
                 prepareInputEvents (midi, buffer.getNumSamples());
                 midi.clear();
                 outputMidi = &midi;
@@ -355,7 +421,7 @@ namespace dishsoap
                 steadyTime += buffer.getNumSamples();
                 outputMidi = nullptr;
                 audioThread.store ({}, std::memory_order_release);
-                inProcess.store (false, std::memory_order_release);
+                inProcess.store (false, std::memory_order_seq_cst);
             }
 
             double getTailLengthSeconds() const override
@@ -386,7 +452,7 @@ namespace dishsoap
             {
                 topologyAwaitingHost.store (false, std::memory_order_release);
                 if (topologyCanResume.load (std::memory_order_acquire))
-                    lifecycleSuspended.store (false, std::memory_order_release);
+                    lifecycleSuspended.store (false, std::memory_order_seq_cst);
             }
             void freezeClapParameterTopology() noexcept override
             {
@@ -731,6 +797,7 @@ namespace dishsoap
             {
                 pendingLayout = updated;
                 pendingLayoutValid = true;
+                struct PendingGuard { bool& valid; ~PendingGuard() { valid = false; } } guard { pendingLayoutValid };
                 for (const bool input : { true, false })
                 {
                     const auto wanted = (int) (input ? updated.inputs.size()
@@ -749,7 +816,6 @@ namespace dishsoap
                 if (! setBusesLayout (buses)) return false;
                 layout = std::move (updated);
                 configureAudioPorts();
-                pendingLayoutValid = false;
                 return true;
             }
 
@@ -783,23 +849,23 @@ namespace dishsoap
             bool withQuiescentProcessing (Callback&& callback)
             {
                 const bool wasSuspended = lifecycleSuspended.exchange (
-                    true, std::memory_order_acq_rel);
+                    true, std::memory_order_seq_cst);
                 const auto maximumWaitMs = jlimit (100.0, 2000.0,
                     currentSampleRate > 0.0
                         ? 2000.0 * currentMaximumBlockSize / currentSampleRate : 100.0);
                 const auto started = Time::getMillisecondCounterHiRes();
-                while (inProcess.load (std::memory_order_acquire)
+                while (inProcess.load (std::memory_order_seq_cst)
                        && Time::getMillisecondCounterHiRes() - started < maximumWaitMs)
                     Thread::sleep (1);
-                if (inProcess.load (std::memory_order_acquire))
+                if (inProcess.load (std::memory_order_seq_cst))
                 {
                     if (! wasSuspended)
-                        lifecycleSuspended.store (false, std::memory_order_release);
+                        lifecycleSuspended.store (false, std::memory_order_seq_cst);
                     return false;
                 }
                 callback();
                 if (! wasSuspended)
-                    lifecycleSuspended.store (false, std::memory_order_release);
+                    lifecycleSuspended.store (false, std::memory_order_seq_cst);
                 return true;
             }
 
@@ -851,8 +917,8 @@ namespace dishsoap
                                                                       std::memory_order_acq_rel);
                 if (needsRestart)
                 {
-                    lifecycleSuspended.store (true, std::memory_order_release);
-                    if (inProcess.load (std::memory_order_acquire))
+                    lifecycleSuspended.store (true, std::memory_order_seq_cst);
+                    if (inProcess.load (std::memory_order_seq_cst))
                     {
                         restartRequested.store (true, std::memory_order_release);
                         triggerAsyncUpdate();
@@ -942,7 +1008,7 @@ namespace dishsoap
                         prepareToPlay (currentSampleRate, currentMaximumBlockSize);
                     restartInProgress.store (false, std::memory_order_release);
                     if (! hostRebuildRequired)
-                        lifecycleSuspended.store (false, std::memory_order_release);
+                        lifecycleSuspended.store (false, std::memory_order_seq_cst);
                     updateHostDisplay (AudioProcessor::ChangeDetails{}
                         .withParameterInfoChanged (
                             (rescanFlags & (CLAP_PARAM_RESCAN_INFO
@@ -986,10 +1052,25 @@ namespace dishsoap
                         applyEmbeddedResizePolicy (*editor);
 
                 if (flushRequested.load (std::memory_order_acquire)
-                    && pluginParams != nullptr && ! active)
+                    && pluginParams != nullptr)
                 {
-                    flushRequested.store (false, std::memory_order_release);
-                    pluginParams->flush (plugin, &emptyInputEventList, &outputEvents);
+                    withQuiescentProcessing ([&]
+                    {
+                        if (! flushRequested.exchange (false, std::memory_order_acq_rel))
+                            return;
+                        prepareParameterEvents();
+                        if (active)
+                        {
+                            const auto prevThread = audioThread.exchange (
+                                Thread::getCurrentThreadId(), std::memory_order_release);
+                            pluginParams->flush (plugin, &inputEventList, &outputEvents);
+                            audioThread.store (prevThread, std::memory_order_release);
+                        }
+                        else
+                        {
+                            pluginParams->flush (plugin, &inputEventList, &outputEvents);
+                        }
+                    });
                 }
                 if (guiShowRequested.exchange (false, std::memory_order_acq_rel)
                     && guiCreated && pluginGui != nullptr)
@@ -1036,6 +1117,7 @@ namespace dishsoap
                 if (pluginGui->get_preferred_api != nullptr
                     && pluginGui->get_preferred_api (plugin, &preferred, &preferredFloating)
                     && preferred != nullptr
+                    && std::strcmp (preferred, platformApi) == 0
                     && pluginGui->is_api_supported (plugin, preferred, preferredFloating))
                 {
                     if (preferredFloating) floatingGuiApi = text (preferred);
@@ -1111,19 +1193,42 @@ namespace dishsoap
 
             void configureAudioPointers (AudioBuffer<float>& buffer)
             {
+                const int neededSamples = jmax (1, buffer.getNumSamples());
+                if (silentInputScratch.getNumSamples() < neededSamples)
+                {
+                    silentInputScratch.setSize (1, neededSamples, false, true, true);
+                    silentInputScratch.clear();
+                }
+                if (discardOutputScratch.getNumSamples() < neededSamples)
+                    discardOutputScratch.setSize (1, neededSamples, false, true, true);
+
+                auto* silentPtr = silentInputScratch.getWritePointer (0);
+                auto* discardPtr = discardOutputScratch.getWritePointer (0);
+                const int bufferChannels = buffer.getNumChannels();
+
+                const int inputBusCount = getBusCount (true);
                 for (size_t i = 0; i < inputBuffers.size(); ++i)
                 {
-                    auto bus = getBusBuffer (buffer, true, (int) i);
-                    for (int c = 0; c < bus.getNumChannels(); ++c)
-                        inputChannelPointers[i][(size_t) c] = bus.getWritePointer (c);
+                    for (size_t c = 0; c < inputChannelPointers[i].size(); ++c)
+                    {
+                        const int idx = (int) i < inputBusCount
+                            ? getChannelIndexInProcessBlockBuffer (true, (int) i, (int) c) : -1;
+                        inputChannelPointers[i][c] = (idx >= 0 && idx < bufferChannels)
+                            ? buffer.getWritePointer (idx) : silentPtr;
+                    }
                     inputBuffers[i] = { inputChannelPointers[i].data(), nullptr,
                                         (uint32_t) inputChannelPointers[i].size(), 0, 0 };
                 }
+                const int outputBusCount = getBusCount (false);
                 for (size_t i = 0; i < outputBuffers.size(); ++i)
                 {
-                    auto bus = getBusBuffer (buffer, false, (int) i);
-                    for (int c = 0; c < bus.getNumChannels(); ++c)
-                        outputChannelPointers[i][(size_t) c] = bus.getWritePointer (c);
+                    for (size_t c = 0; c < outputChannelPointers[i].size(); ++c)
+                    {
+                        const int idx = (int) i < outputBusCount
+                            ? getChannelIndexInProcessBlockBuffer (false, (int) i, (int) c) : -1;
+                        outputChannelPointers[i][c] = (idx >= 0 && idx < bufferChannels)
+                            ? buffer.getWritePointer (idx) : discardPtr;
+                    }
                     outputBuffers[i] = { outputChannelPointers[i].data(), nullptr,
                                          (uint32_t) outputChannelPointers[i].size(), 0, 0 };
                 }
@@ -1527,6 +1632,7 @@ namespace dishsoap
             ump::ToBytestreamConverter midi2OutputConverter { (int) maxSysexBytes };
             std::vector<std::vector<float*>> inputChannelPointers, outputChannelPointers;
             std::vector<clap_audio_buffer_t> inputBuffers, outputBuffers;
+            AudioBuffer<float> silentInputScratch, discardOutputScratch;
             struct MidiExpressionChannel
             {
                 int rpnMsb = 127, rpnLsb = 127;

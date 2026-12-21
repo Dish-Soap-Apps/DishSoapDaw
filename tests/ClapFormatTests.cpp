@@ -326,3 +326,33 @@ TEST_CASE ("CLAP default paths include the platform locations and CLAP_PATH")
     ClapPluginFormat format;
     CHECK (format.getDefaultLocationsToSearch().getNumPaths() >= 2);
 }
+
+TEST_CASE ("CLAP refcounts shared DSO across multiple instances and guards undersized buffers")
+{
+    ScopedJuceInitialiser_GUI juce;
+    const File module (DISHSOAP_TEST_CLAP_PATH);
+    REQUIRE (module.existsAsFile());
+
+    ClapPluginFormat format;
+    OwnedArray<PluginDescription> descriptions;
+    format.findAllTypesForFile (descriptions, module.getFullPathName());
+    REQUIRE (descriptions.size() == 1);
+
+    String error1, error2;
+    auto first = format.createInstanceFromDescription (*descriptions[0], 48000.0, 64, error1);
+    auto second = format.createInstanceFromDescription (*descriptions[0], 48000.0, 64, error2);
+    REQUIRE (first != nullptr);
+    REQUIRE (second != nullptr);
+    first->prepareToPlay (48000.0, 64);
+    second->prepareToPlay (48000.0, 64);
+
+    // Destroy the first instance; the shared CLAP DSO must remain initialized for the second.
+    first.reset();
+
+    // Also pass an undersized mono buffer into a stereo CLAP instance (no null/dangling channel pointer).
+    AudioBuffer<float> mono (1, 64);
+    FloatVectorOperations::fill (mono.getWritePointer (0), 1.0f, 64);
+    MidiBuffer midi;
+    second->processBlock (mono, midi);
+    CHECK (mono.getSample (0, 0) == Catch::Approx (0.5f));
+}

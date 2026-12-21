@@ -9,6 +9,7 @@
 #include <array>
 #include <exception>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 namespace
@@ -283,9 +284,10 @@ namespace
     public:
         NativeEditorController (Shared& memory, juce::AudioPluginInstance& owner,
                                 ParameterMirror& parameterMirror,
+                                std::mutex& accessMutex,
                                 juce::File stateExchangeFile)
             : shared (memory), processor (owner), mirror (parameterMirror),
-              editorStateFile (std::move (stateExchangeFile))
+              pluginMutex (accessMutex), editorStateFile (std::move (stateExchangeFile))
         {
             shared.editorStatus.store (
                 (std::uint32_t) (processor.hasEditor()
@@ -303,6 +305,7 @@ namespace
                 userCloseRequested = false;
                 closeWindow();
                 statePending = true;
+                forcePublishState = true;
             }
 
             statePending = mirror.consumeOpaqueStateDirty() || statePending;
@@ -368,16 +371,24 @@ namespace
                 || shared.workerEditorStateSequence.load (std::memory_order_acquire)
                     != shared.hostEditorStateSequence.load (std::memory_order_acquire))
                 return;
-            dishsoap::dsp::SandboxPlayheadData position;
-            if (dishsoap::dsp::readSandboxPlayhead (shared, position)
-                && (position.flags & dishsoap::dsp::sandboxIsPlaying) != 0)
-                return;
+            // Defer unsolicited background snapshots while transport is playing,
+            // but always honour explicit host snapshot requests and editor close.
+            if (pendingStateRequest == 0 && ! forcePublishState)
+            {
+                dishsoap::dsp::SandboxPlayheadData position;
+                if (dishsoap::dsp::readSandboxPlayhead (shared, position)
+                    && (position.flags & dishsoap::dsp::sandboxIsPlaying) != 0)
+                    return;
+            }
 
             shared.editorStateStatus.store (
                 (std::uint32_t) dishsoap::dsp::SandboxStateCommandStatus::pending,
                 std::memory_order_relaxed);
             juce::MemoryBlock state;
-            processor.getStateInformation (state);
+            {
+                std::lock_guard<std::mutex> lock (pluginMutex);
+                processor.getStateInformation (state);
+            }
             if ((std::int64_t) state.getSize()
                 > dishsoap::plugin_sandbox::maximumStateBytes)
             {
@@ -416,6 +427,7 @@ namespace
                 std::memory_order_relaxed);
             shared.workerEditorStateSequence.store (sequence, std::memory_order_release);
             statePending = false;
+            forcePublishState = false;
             if (pendingStateRequest != 0)
                 shared.workerEditorStateRequestSequence.store (
                     pendingStateRequest, std::memory_order_release);
@@ -472,11 +484,13 @@ namespace
         Shared& shared;
         juce::AudioPluginInstance& processor;
         ParameterMirror& mirror;
+        std::mutex& pluginMutex;
         juce::File editorStateFile;
         std::unique_ptr<juce::AudioProcessorEditor> editor;
         std::unique_ptr<NativeEditorWindow> window;
         bool userCloseRequested = false;
         bool statePending = false;
+        bool forcePublishState = false;
         std::uint64_t pendingStateRequest = 0;
     };
 
@@ -583,8 +597,9 @@ namespace
         midi.ensureSize (sandboxMaxMidiBytes + sandboxMaxMidiEvents * 16);
         std::array<float*, sandboxMaxChannels> channels {};
 
+        std::mutex pluginAccessMutex;
         NativeEditorController editorController (shared, *instance, parameterMirror,
-                                                 editorStateFile);
+                                                 pluginAccessMutex, editorStateFile);
         std::atomic<bool> processingFinished { false };
         std::atomic<int> processingThreadId { 0 };
         juce::uint32 realtimeAskNotBefore = 0;
@@ -596,8 +611,10 @@ namespace
             {
                 while (shared.shutdown.load (std::memory_order_acquire) == 0)
                 {
-                    applyStateCommand (shared, *instance, parameterMirror, stateFile);
-                    applyResetCommand (shared, *instance);
+                    {
+                        std::lock_guard<std::mutex> lock (pluginAccessMutex);
+                        applyResetCommand (shared, *instance);
+                    }
                     auto* slot = transport.claimNext();
                     if (slot == nullptr)
                     {
@@ -606,34 +623,37 @@ namespace
                     }
 
                     auto& payload = slot->payload;
-                    applyParameterCommands (shared, *instance);
-                    playHead.acknowledgeForBlock();
-                    const int samples = juce::jlimit (0, sandboxMaxSamples,
-                                                      (int) payload.samples);
-                    const int suppliedChannels = juce::jlimit (0, sandboxMaxChannels,
-                                                               (int) payload.channels);
-                    const bool midiEffect = config.midiEffectOnly || instance->isMidiEffect();
-                    const int processChannels = midiEffect ? 0 : juce::jlimit (
-                        1, sandboxMaxChannels,
-                        juce::jmax (suppliedChannels, instance->getTotalNumOutputChannels()));
-                    for (int channel = 0; channel < processChannels; ++channel)
                     {
-                        channels[(size_t) channel] = payload.audio[(size_t) channel].data();
-                        if (channel >= suppliedChannels)
-                            juce::FloatVectorOperations::clear (channels[(size_t) channel],
-                                                                samples);
+                        std::lock_guard<std::mutex> lock (pluginAccessMutex);
+                        applyParameterCommands (shared, *instance);
+                        playHead.acknowledgeForBlock();
+                        const int samples = juce::jlimit (0, sandboxMaxSamples,
+                                                          (int) payload.samples);
+                        const int suppliedChannels = juce::jlimit (0, sandboxMaxChannels,
+                                                                   (int) payload.channels);
+                        const bool midiEffect = config.midiEffectOnly || instance->isMidiEffect();
+                        const int processChannels = midiEffect ? 0 : juce::jlimit (
+                            1, sandboxMaxChannels,
+                            juce::jmax (suppliedChannels, instance->getTotalNumOutputChannels()));
+                        for (int channel = 0; channel < processChannels; ++channel)
+                        {
+                            channels[(size_t) channel] = payload.audio[(size_t) channel].data();
+                            if (channel >= suppliedChannels)
+                                juce::FloatVectorOperations::clear (channels[(size_t) channel],
+                                                                    samples);
+                        }
+                        juce::AudioBuffer<float> audio (channels.data(), processChannels, samples);
+                        decodeSandboxMidi (payload, midi, samples);
+                        instance->processBlock (audio, midi);
+                        // A MIDI-only insert transforms the timed MIDI stream but must
+                        // leave the track's audio payload byte-for-byte unchanged.
+                        payload.channels = (std::uint32_t) (midiEffect ? suppliedChannels
+                                                                        : processChannels);
+                        payload.samples = (std::uint32_t) samples;
+                        encodeSandboxMidi (payload, midi, samples);
+                        shared.pluginLatencySamples.store (instance->getLatencySamples(),
+                                                           std::memory_order_relaxed);
                     }
-                    juce::AudioBuffer<float> audio (channels.data(), processChannels, samples);
-                    decodeSandboxMidi (payload, midi, samples);
-                    instance->processBlock (audio, midi);
-                    // A MIDI-only insert transforms the timed MIDI stream but must
-                    // leave the track's audio payload byte-for-byte unchanged.
-                    payload.channels = (std::uint32_t) (midiEffect ? suppliedChannels
-                                                                    : processChannels);
-                    payload.samples = (std::uint32_t) samples;
-                    encodeSandboxMidi (payload, midi, samples);
-                    shared.pluginLatencySamples.store (instance->getLatencySamples(),
-                                                       std::memory_order_relaxed);
                     transport.complete (*slot);
                 }
             }
@@ -684,11 +704,15 @@ namespace
                         realtimeAskNotBefore = now + 5000;
                 }
             }
+            {
+                std::lock_guard<std::mutex> lock (pluginAccessMutex);
+                applyStateCommand (shared, *instance, parameterMirror, stateFile);
+            }
             editorController.poll();
             if (auto* manager = juce::MessageManager::getInstanceWithoutCreating())
-                manager->runDispatchLoopUntil (10);
+                manager->runDispatchLoopUntil (5);
             else
-                juce::Thread::sleep (10);
+                juce::Thread::sleep (5);
         }
 
         shared.shutdown.store (1, std::memory_order_release);

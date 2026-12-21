@@ -319,6 +319,7 @@ namespace dishsoap::dsp
         auto sequence = shared.playheadSequence.load (std::memory_order_relaxed);
         if ((sequence & 1u) != 0) ++sequence;
         shared.playheadSequence.store (sequence + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence (std::memory_order_release);
 
         SandboxPlayheadData data;
         if (const auto value = info.getTimeInSamples())
@@ -404,7 +405,8 @@ namespace dishsoap::dsp
             copy.lastBarPpq = shared.playhead.lastBarPpq.load (std::memory_order_relaxed);
             copy.loopStartPpq = shared.playhead.loopStartPpq.load (std::memory_order_relaxed);
             copy.loopEndPpq = shared.playhead.loopEndPpq.load (std::memory_order_relaxed);
-            const auto after = shared.playheadSequence.load (std::memory_order_acquire);
+            std::atomic_thread_fence (std::memory_order_acquire);
+            const auto after = shared.playheadSequence.load (std::memory_order_relaxed);
             if (before == after && (after & 1u) == 0)
             {
                 destination = copy;
@@ -552,11 +554,26 @@ namespace dishsoap::dsp
 
         void complete (SandboxSlot& slot) noexcept
         {
-            shared.workerHeartbeat.store (slot.sequence, std::memory_order_relaxed);
-            const auto minimum = shared.minimumAcceptedSequence.load (std::memory_order_acquire);
-            slot.state.store ((std::uint32_t) (slot.sequence < minimum
-                                ? SandboxSlotState::empty : SandboxSlotState::responseReady),
-                              std::memory_order_release);
+            const auto seq = slot.sequence;
+            shared.workerHeartbeat.store (seq, std::memory_order_relaxed);
+            if (seq < shared.minimumAcceptedSequence.load (std::memory_order_acquire))
+            {
+                slot.state.store ((std::uint32_t) SandboxSlotState::empty,
+                                  std::memory_order_release);
+                return;
+            }
+            // Publish responseReady with seq_cst before re-checking minimumAcceptedSequence
+            // so either a concurrent abandon() sees responseReady and frees the slot, or we
+            // observe abandon()'s updated minimumAcceptedSequence and free it ourselves.
+            slot.state.store ((std::uint32_t) SandboxSlotState::responseReady,
+                              std::memory_order_seq_cst);
+            if (seq < shared.minimumAcceptedSequence.load (std::memory_order_seq_cst))
+            {
+                auto expected = (std::uint32_t) SandboxSlotState::responseReady;
+                slot.state.compare_exchange_strong (expected,
+                    (std::uint32_t) SandboxSlotState::empty,
+                    std::memory_order_acq_rel, std::memory_order_relaxed);
+            }
         }
 
         bool consume (SandboxPayload& destination, std::uint64_t sequence) noexcept
@@ -573,17 +590,17 @@ namespace dishsoap::dsp
 
         void abandon (std::uint64_t sequence) noexcept
         {
-            auto minimum = shared.minimumAcceptedSequence.load (std::memory_order_relaxed);
+            auto minimum = shared.minimumAcceptedSequence.load (std::memory_order_seq_cst);
             while (minimum <= sequence
                    && ! shared.minimumAcceptedSequence.compare_exchange_weak (
-                       minimum, sequence + 1, std::memory_order_release, std::memory_order_relaxed)) {}
+                       minimum, sequence + 1, std::memory_order_seq_cst, std::memory_order_seq_cst)) {}
             auto& slot = shared.slots[(size_t) (sequence % sandboxSlotCount)];
-            auto state = slot.state.load (std::memory_order_acquire);
+            auto state = slot.state.load (std::memory_order_seq_cst);
             if (slot.sequence == sequence
                 && (state == (std::uint32_t) SandboxSlotState::requestReady
                     || state == (std::uint32_t) SandboxSlotState::responseReady))
                 slot.state.compare_exchange_strong (state, (std::uint32_t) SandboxSlotState::empty,
-                                                     std::memory_order_acq_rel);
+                                                     std::memory_order_acq_rel, std::memory_order_relaxed);
         }
 
     private:
@@ -605,6 +622,12 @@ namespace dishsoap::dsp
             sequence = 1;
             havePrevious = false;
             fallbackCount.store (0, std::memory_order_relaxed);
+        }
+
+        void syncSequence (std::uint64_t nextSequence) noexcept
+        {
+            sequence = nextSequence > 0 ? nextSequence : 1;
+            havePrevious = false;
         }
 
         bool process (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) noexcept

@@ -174,9 +174,46 @@ namespace dishsoap::plugin_sandbox
     {
         offlineMode.store (enabled, std::memory_order_release);
         preparedOfflinePass = 0;
-        offlineSequence = shared != nullptr
-            ? shared->hostHeartbeat.load (std::memory_order_acquire) + 1 : 1;
-        if (offlineSequence == 0) offlineSequence = 1;
+        if (shared != nullptr)
+        {
+            const auto lastSeq = shared->hostHeartbeat.load (std::memory_order_acquire);
+            if (lastSeq > 0)
+            {
+                dsp::PluginSandboxTransport transport (*shared);
+                const auto firstToAbandon = lastSeq >= (std::uint64_t) dsp::sandboxSlotCount
+                    ? lastSeq - (std::uint64_t) dsp::sandboxSlotCount + 1 : 1;
+                for (auto seq = firstToAbandon; seq <= lastSeq; ++seq)
+                    transport.abandon (seq);
+            }
+            if (enabled && isReady())
+            {
+                const auto started = juce::Time::getMillisecondCounterHiRes();
+                while (juce::Time::getMillisecondCounterHiRes() - started < 1000.0)
+                {
+                    bool allEmpty = true;
+                    for (const auto& slot : shared->slots)
+                        if (slot.state.load (std::memory_order_acquire)
+                            != (std::uint32_t) dsp::SandboxSlotState::empty)
+                            allEmpty = false;
+                    if (allEmpty) break;
+                    const auto workerState = (dsp::SandboxWorkerStatus)
+                        shared->workerStatus.load (std::memory_order_acquire);
+                    if (workerState == dsp::SandboxWorkerStatus::failed
+                        || workerState == dsp::SandboxWorkerStatus::stopped)
+                        break;
+                    juce::Thread::sleep (1);
+                }
+            }
+            const auto nextSeq = juce::jmax<std::uint64_t> (
+                lastSeq + 1, shared->minimumAcceptedSequence.load (std::memory_order_acquire));
+            offlineSequence = nextSeq > 0 ? nextSeq : 1;
+            if (! enabled && pipeline != nullptr)
+                pipeline->syncSequence (offlineSequence);
+        }
+        else
+        {
+            offlineSequence = 1;
+        }
     }
 
     bool Process::prepareOfflinePass (std::uint64_t passSerial) noexcept

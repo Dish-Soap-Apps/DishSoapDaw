@@ -217,6 +217,7 @@ namespace dishsoap
         // Background-scan worker (startup path). Declared LAST so it's destroyed
         // FIRST — its destructor joins the thread while formats/knownList are
         // still alive.
+        std::shared_ptr<bool> alive = std::make_shared<bool> (true);
         struct Scanner;
         std::unique_ptr<Scanner> scanner;
 

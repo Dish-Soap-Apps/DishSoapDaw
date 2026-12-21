@@ -86,8 +86,12 @@ namespace dishsoap
     }
 
     // Out-of-line (Scanner is a complete type here): destroying `scanner` joins
-    // any running background scan.
-    PluginHost::~PluginHost() = default;
+    // any running background scan. Mark `alive` false first so any deferred
+    // callAsync posted by the scanner's completion callback becomes a no-op.
+    PluginHost::~PluginHost()
+    {
+        *alive = false;
+    }
 
     bool PluginHost::isIsolatedScanningAvailable() const
     {
@@ -491,7 +495,11 @@ namespace dishsoap
                 if (onComplete) onComplete();
 
                 // Tear the worker down after we return (we're inside its timer).
-                juce::MessageManager::callAsync ([this] { scanner.reset(); });
+                auto token = alive;
+                juce::MessageManager::callAsync ([this, token]
+                {
+                    if (*token) scanner.reset();
+                });
             });
     }
 
