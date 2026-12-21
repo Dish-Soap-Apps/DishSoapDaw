@@ -275,6 +275,31 @@ namespace dishsoap
         std::vector<ModRoute> routes;
     };
 
+    // Real-time sink for per-track external hardware MIDI output. Implemented
+    // by ExternalMidiOutput (and test spies) without coupling PlaybackEngine
+    // to juce_audio_devices.
+    struct ExternalMidiSink
+    {
+        virtual ~ExternalMidiSink() = default;
+        virtual bool pushMessage (int portSlot, int forceChannel,
+                                  const juce::MidiMessage& message,
+                                  double targetTimeMs) noexcept = 0;
+    };
+
+    // Per-track external hardware audio insert routing (resolved to compact
+    // active device channel offsets on the message thread).
+    struct HardwareInsertData
+    {
+        bool  enabled        = false;
+        int   outChannel     = -1;    // compact active device output channel
+        int   inChannel      = -1;    // compact active device input channel
+        int   numChannels    = 2;     // 1 = mono, 2 = stereo
+        float sendGain       = 1.0f;  // linear gain
+        float returnGain     = 1.0f;  // linear gain
+        float mix            = 1.0f;  // 0 = dry, 1 = wet
+        int   latencySamples = 0;     // round-trip compensation latency
+    };
+
     // One track's slice of the snapshot. Mute/solo are already resolved into
     // `audible`, and routing into indices, on the message thread — the audio
     // thread executes the graph, it doesn't interpret the model.
@@ -325,6 +350,9 @@ namespace dishsoap
         float hpHz      = 0.0f;   // input high-pass cutoff; 0 = off
         bool  audible = true;
         bool  isMidi  = false;
+        int   externalMidiPort = -1;       // ExternalMidiSink port slot; -1 = none
+        int   externalMidiChannel = 0;     // 0 = original channel, 1..16 = force channel
+        HardwareInsertData hwInsert;
 
         // Sorted breakpoints; empty = parameter rides the static value above.
         std::vector<automation::Point> gainAuto;
@@ -414,8 +442,17 @@ namespace dishsoap
 
         static constexpr int maxTracks = 64;       // buffers/smoothers/meters pre-allocated
         static constexpr int maxRecordInputChannels = 16;
+        static constexpr int maxHardwareChannels = 32;
         static constexpr int maxResampleTargets = 8;
         static constexpr int maxPluginBusChannels = 32; // main + 15 stereo auxiliaries
+
+        struct HardwarePingResult
+        {
+            enum class State { idle, running, complete, failed };
+            State state = State::idle;
+            int latencySamples = 0;
+            float peakLevel = 0.0f;
+        };
 
         struct MonitorInputRoute
         {
@@ -562,8 +599,55 @@ namespace dishsoap
         // With cueOutput, PFL is written there while the main mix remains in
         // buffer. Without it, PFL retains the single-output fallback and
         // replaces buffer. Both buffers must have the same sample count.
+        // When deviceOutput is supplied (the full active device output buffer),
+        // per-track hardware audio inserts and round-trip Ping pulses write
+        // into their non-overlapping physical channels.
         void process (juce::AudioBuffer<float>& buffer,
-                      juce::AudioBuffer<float>* cueOutput = nullptr);
+                      juce::AudioBuffer<float>* cueOutput = nullptr,
+                      juce::AudioBuffer<float>* deviceOutput = nullptr,
+                      int mainOffset = 0,
+                      int cueOffset = -1);
+
+        // Attach or detach the lock-free external hardware MIDI sink (message
+        // thread). Must outlive the audio callback or be cleared to nullptr
+        // before destruction.
+        void setExternalMidiSink (ExternalMidiSink* sink) noexcept
+        {
+            externalMidiSink.store (sink, std::memory_order_release);
+        }
+
+        // Round-trip hardware latency Ping (message thread -> audio thread).
+        // Emits a 4-sample bipolar impulse on compactOutChannel and measures
+        // the exact sample delay until the return arrives on compactInChannel.
+        void startHardwarePing (int compactOutChannel, int compactInChannel) noexcept
+        {
+            hwPingOutChA.store (compactOutChannel, std::memory_order_relaxed);
+            hwPingInChA.store (compactInChannel, std::memory_order_relaxed);
+            hwPingLatencyA.store (0, std::memory_order_relaxed);
+            hwPingPeakA.store (0.0f, std::memory_order_relaxed);
+            hwPingStateA.store ((int) HardwarePingResult::State::running,
+                                std::memory_order_release);
+            hwPingCancelReq.store (false, std::memory_order_relaxed);
+            hwPingStartReq.store (true, std::memory_order_release);
+        }
+
+        void cancelHardwarePing() noexcept
+        {
+            hwPingStartReq.store (false, std::memory_order_relaxed);
+            hwPingCancelReq.store (true, std::memory_order_release);
+            hwPingStateA.store ((int) HardwarePingResult::State::idle,
+                                std::memory_order_release);
+        }
+
+        HardwarePingResult getHardwarePingResult() const noexcept
+        {
+            HardwarePingResult r;
+            r.state = static_cast<HardwarePingResult::State> (
+                hwPingStateA.load (std::memory_order_acquire));
+            r.latencySamples = hwPingLatencyA.load (std::memory_order_relaxed);
+            r.peakLevel = hwPingPeakA.load (std::memory_order_relaxed);
+            return r;
+        }
 
         // Offline stem export can replace the master sum with one processed
         // track buffer. Atomic because the render thread reads it per block.
@@ -1277,6 +1361,48 @@ namespace dishsoap
         std::array<HeldNoteTracker, maxTracks> instrumentHeld;
         std::array<HeldNoteTracker, maxTracks> audioFxHeld;
         std::array<std::uintptr_t, maxTracks> instrumentChainSignature {};
+
+        // External hardware MIDI output: per-track pre-allocated scratch buffers
+        // written during renderTrackNode and drained serially on the main audio
+        // thread into externalMidiSink.
+        std::atomic<ExternalMidiSink*> externalMidiSink { nullptr };
+        std::array<juce::MidiBuffer, maxTracks> externalMidiOutScratch;
+        std::array<juce::MidiBuffer, maxTracks> externalMidiReleaseScratch;
+        std::array<int, maxTracks> externalMidiReleasePort {};
+        std::array<int, maxTracks> externalMidiReleaseChannel {};
+        std::array<HeldNoteTracker, maxTracks> externalMidiHeld;
+        std::array<int, maxTracks> externalMidiPortSeen {};
+        std::array<int, maxTracks> externalMidiChannelSeen {};
+
+        // External hardware audio inserts + round-trip Ping state (all
+        // pre-allocated in prepare(), zero audio-thread allocation).
+        juce::AudioBuffer<float> hardwareInputScratch;
+        int hardwareInputCapturedChannels = 0;                // audio thread only
+        std::vector<juce::AudioBuffer<float>> hardwareSendScratch;
+        std::array<bool, maxTracks> hardwareSendActive {};    // audio thread only
+
+        std::atomic<bool>  hwPingStartReq  { false };
+        std::atomic<bool>  hwPingCancelReq { false };
+        std::atomic<int>   hwPingOutChA    { -1 };
+        std::atomic<int>   hwPingInChA     { -1 };
+        std::atomic<int>   hwPingStateA    { 0 };
+        std::atomic<int>   hwPingLatencyA  { 0 };
+        std::atomic<float> hwPingPeakA     { 0.0f };
+        bool  hwPingActive = false;                           // audio thread only
+        bool  hwPingEmitted = false;                          // audio thread only
+        int   hwPingOutCh = -1;                               // audio thread only
+        int   hwPingInCh = -1;                                // audio thread only
+        int   hwPingElapsed = 0;                              // audio thread only
+        int   hwPingMaxWindow = 12000;                        // audio thread only
+        bool  hwPingDetectingPeak = false;                    // audio thread only
+        int   hwPingCandidateStart = 0;                       // audio thread only
+        int   hwPingCandidateSamples = 0;                     // audio thread only
+        float hwPingCandidatePeak = 0.0f;                     // audio thread only
+        std::array<float, 16> hwPingCandidateBuf {};          // audio thread only
+        void processHardwarePing (juce::AudioBuffer<float>* deviceOutput,
+                                  int mainOffset, int mainChannels,
+                                  const juce::AudioBuffer<float>* cueOutput,
+                                  int cueOffset, int numSamples) noexcept;
 
         std::array<TrackRenderScratch, maxRenderWorkers + 1> renderScratch;
         std::array<std::unique_ptr<RenderWorker>, maxRenderWorkers> renderWorkers;

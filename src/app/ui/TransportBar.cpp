@@ -241,6 +241,8 @@ namespace dishsoap
                       canArchiveUnusedMediaFn && canArchiveUnusedMediaFn());
         file.addItem (105, "Export audio");
         file.addItem (106, "Export MIDI");
+        file.addItem (125, "Import DAWproject...");
+        file.addItem (126, "Export DAWproject...");
         file.addSeparator();
         file.addItem (108, "Test tone", true, toneOn);
         file.addItem (109, "Punch record (in loop region)", true, punchOn);
@@ -408,6 +410,8 @@ namespace dishsoap
             case 124: if (onChopAudioFile) onChopAudioFile(); break;
             case 105: if (onExport)       onExport();       break;
             case 106: if (onExportMidi)   onExportMidi();   break;
+            case 125: if (onImportDawProject) onImportDawProject(); break;
+            case 126: if (onExportDawProject) onExportDawProject(); break;
             case 107: if (onArchiveUnusedMedia) onArchiveUnusedMedia(); break;
             case 108: toneOn  = ! toneOn;  if (onTestToneToggled)  onTestToneToggled  (toneOn);  break;
             case 109: punchOn = ! punchOn; if (onPunchToggled)     onPunchToggled     (punchOn); break;

@@ -17489,3 +17489,251 @@ TEST_CASE ("compTakeRange and sliceAudioClipToNewTracks rebase clip automation a
     CHECK_FALSE (replaced.getChildWithName (ids::VocalPitchEdits).isValid());
     CHECK_FALSE (replaced.getChildWithName (ids::VocalNoteStructure).isValid());
 }
+
+TEST_CASE ("Track external MIDI output and hardware audio insert persist, clamp, and undo/redo",
+           "[model][hardware-io]")
+{
+    ProjectModel model;
+    auto audioTrack  = model.tracks().getChild (0);
+    auto midiTrack   = model.addMidiTrack ("Hardware Synth");
+    auto busTrack    = model.addBusTrack ("Drum Bus");
+    auto vcaTrack    = model.addVcaTrack ("VCA");
+    auto folderTrack = model.addFolderTrack ("Folder");
+
+    // External MIDI output: MIDI tracks only, channel clamped 0..16, undoable, XML round-trip.
+    model.undo.beginNewTransaction ("Set MIDI Out");
+    model.setTrackMidiOutput (midiTrack, "hw-midi-port-1", 22);
+    CHECK (ProjectModel::getTrackMidiOutDevice (midiTrack) == "hw-midi-port-1");
+    CHECK (ProjectModel::getTrackMidiOutChannel (midiTrack) == 16);
+
+    // Non-MIDI tracks ignore external MIDI output.
+    model.setTrackMidiOutput (audioTrack, "hw-midi-port-1", 3);
+    CHECK (ProjectModel::getTrackMidiOutDevice (audioTrack).isEmpty());
+
+    REQUIRE (model.undo.undo());
+    CHECK (ProjectModel::getTrackMidiOutDevice (midiTrack).isEmpty());
+    CHECK (ProjectModel::getTrackMidiOutChannel (midiTrack) == 0);
+    REQUIRE (model.undo.redo());
+    CHECK (ProjectModel::getTrackMidiOutDevice (midiTrack) == "hw-midi-port-1");
+    CHECK (ProjectModel::getTrackMidiOutChannel (midiTrack) == 16);
+
+    // Hardware audio insert: audio/midi/bus/return supported; vca/folder ignored.
+    ProjectModel::HardwareInsertConfig cfg;
+    cfg.enabled = true;
+    cfg.outChannel = 2;
+    cfg.inChannel = 4;
+    cfg.numChannels = 2;
+    cfg.sendDb = 18.0f;       // clamps to +12 dB
+    cfg.returnDb = -30.0f;    // clamps to -24 dB
+    cfg.mix = 0.65f;
+    cfg.latencySamples = 317;
+
+    model.undo.beginNewTransaction ("Set Hardware Insert");
+    model.setTrackHardwareInsert (audioTrack, cfg);
+    model.setTrackHardwareInsert (busTrack, cfg);
+    model.setTrackHardwareInsert (vcaTrack, cfg);
+    model.setTrackHardwareInsert (folderTrack, cfg);
+
+    const auto readAudio = ProjectModel::getTrackHardwareInsert (audioTrack);
+    CHECK (readAudio.enabled);
+    CHECK (readAudio.isActive());
+    CHECK (readAudio.outChannel == 2);
+    CHECK (readAudio.inChannel == 4);
+    CHECK (readAudio.numChannels == 2);
+    CHECK (readAudio.sendDb == Approx (12.0f));
+    CHECK (readAudio.returnDb == Approx (-24.0f));
+    CHECK (readAudio.mix == Approx (0.65f));
+    CHECK (readAudio.latencySamples == 317);
+
+    CHECK (ProjectModel::getTrackHardwareInsert (busTrack).isActive());
+    CHECK_FALSE (ProjectModel::getTrackHardwareInsert (vcaTrack).isActive());
+    CHECK_FALSE (ProjectModel::getTrackHardwareInsert (folderTrack).isActive());
+
+    // Latency setter and enabled toggle work undoably.
+    model.undo.beginNewTransaction ("Ping Latency");
+    model.setTrackHardwareInsertLatency (audioTrack, 512);
+    CHECK (ProjectModel::getTrackHardwareInsert (audioTrack).latencySamples == 512);
+    REQUIRE (model.undo.undo());
+    CHECK (ProjectModel::getTrackHardwareInsert (audioTrack).latencySamples == 317);
+
+    // Save/load XML persistence round-trip.
+    const auto tmpFile = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("dishsoap-hw-io-test", ".xml");
+    REQUIRE (model.saveTo (tmpFile));
+    ProjectModel reloaded;
+    REQUIRE (reloaded.loadFrom (tmpFile));
+    tmpFile.deleteFile();
+
+    const auto reloadedMidi  = reloaded.getTrackById (midiTrack[ids::id].toString());
+    const auto reloadedAudio = reloaded.getTrackById (audioTrack[ids::id].toString());
+    CHECK (ProjectModel::getTrackMidiOutDevice (reloadedMidi) == "hw-midi-port-1");
+    CHECK (ProjectModel::getTrackMidiOutChannel (reloadedMidi) == 16);
+    const auto reloadedHw = ProjectModel::getTrackHardwareInsert (reloadedAudio);
+    CHECK (reloadedHw.isActive());
+    CHECK (reloadedHw.outChannel == 2);
+    CHECK (reloadedHw.inChannel == 4);
+    CHECK (reloadedHw.mix == Approx (0.65f));
+    CHECK (reloadedHw.latencySamples == 317);
+}
+
+TEST_CASE ("Phase-locked edit groups synchronize split, delete, warp, and quick-swipe comping across tracks",
+           "[model][edit-group]")
+{
+    ProjectModel model;
+    auto kick  = model.tracks().getChild (0);
+    auto snare = model.addAudioTrack ("Snare");
+    auto oh    = model.addAudioTrack ("Overheads");
+    auto vox   = model.addAudioTrack ("Vocal");
+
+    auto drums = model.addEditGroup ("Drums", true, true, true);
+    REQUIRE (drums.isValid());
+    const auto gid = drums[ids::id].toString();
+    model.setTrackEditGroup (kick,  gid);
+    model.setTrackEditGroup (snare, gid);
+    model.setTrackEditGroup (oh,    gid);
+    CHECK (model.tracksInEditGroup (gid).size() == 3);
+
+    const auto srcKick  = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-kick.wav"));
+    const auto srcSnare = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-snare.wav"));
+    const auto srcOh    = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-oh.wav"));
+    const auto srcVox   = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-vox.wav"));
+
+    auto cKick  = model.addClip (kick,  srcKick,  1.0, 4.0, "Kick 1");
+    auto cSnare = model.addClip (snare, srcSnare, 1.0, 4.0, "Snare 1");
+    auto cOh    = model.addClip (oh,    srcOh,    1.0, 4.0, "OH 1");
+    auto cVox   = model.addClip (vox,   srcVox,   1.0, 4.0, "Vox 1");
+
+    // 1. Phase-locked split propagates across all 3 drum tracks in one undo step,
+    //    leaving the ungrouped vocal track untouched.
+    auto rightKick = model.splitClip (cKick, 3.0);
+    REQUIRE (rightKick.isValid());
+    CHECK (kick.getChildWithName  (ids::Clips).getNumChildren() == 2);
+    CHECK (snare.getChildWithName (ids::Clips).getNumChildren() == 2);
+    CHECK (oh.getChildWithName    (ids::Clips).getNumChildren() == 2);
+    CHECK (vox.getChildWithName   (ids::Clips).getNumChildren() == 1);
+    CHECK (model.clipStartSeconds (snare.getChildWithName (ids::Clips).getChild (1)) == Approx (3.0));
+    CHECK (model.clipStartSeconds (oh.getChildWithName    (ids::Clips).getChild (1)) == Approx (3.0));
+
+    REQUIRE (model.undo.undo());
+    CHECK (kick.getChildWithName  (ids::Clips).getNumChildren() == 1);
+    CHECK (snare.getChildWithName (ids::Clips).getNumChildren() == 1);
+    CHECK (oh.getChildWithName    (ids::Clips).getNumChildren() == 1);
+
+    // 2. Suspending the edit group isolates edits to the single track.
+    model.undo.beginNewTransaction ("Suspend group");
+    model.setEditGroupEnabled (drums, false);
+    REQUIRE (model.splitClip (cKick, 2.5).isValid());
+    CHECK (kick.getChildWithName  (ids::Clips).getNumChildren() == 2);
+    CHECK (snare.getChildWithName (ids::Clips).getNumChildren() == 1);
+    REQUIRE (model.undo.undo());
+    model.undo.beginNewTransaction ("Resume group");
+    model.setEditGroupEnabled (drums, true);
+
+    // 3. Grouped delete removes all aligned drum clips while sparing the vocal clip.
+    model.undo.beginNewTransaction ("Delete grouped clip");
+    auto touched = model.removeClipWithEditGroup (cKick);
+    CHECK (touched.size() == 3);
+    CHECK (kick.getChildWithName  (ids::Clips).getNumChildren() == 0);
+    CHECK (snare.getChildWithName (ids::Clips).getNumChildren() == 0);
+    CHECK (oh.getChildWithName    (ids::Clips).getNumChildren() == 0);
+    CHECK (vox.getChildWithName   (ids::Clips).getNumChildren() == 1);
+    REQUIRE (model.undo.undo());
+    CHECK (kick.getChildWithName  (ids::Clips).getNumChildren() == 1);
+    CHECK (snare.getChildWithName (ids::Clips).getNumChildren() == 1);
+    CHECK (oh.getChildWithName    (ids::Clips).getNumChildren() == 1);
+
+    // 4. Phase-locked warp markers propagate with offset alignment across drum sources.
+    cKick  = kick.getChildWithName  (ids::Clips).getChild (0);
+    cSnare = snare.getChildWithName (ids::Clips).getChild (0);
+    cOh    = oh.getChildWithName    (ids::Clips).getChild (0);
+    model.trimClip (cSnare, 1.0, 4.0, 0.5);   // snare clip offset is +0.5 s vs kick's 0.0 s
+
+    model.undo.beginNewTransaction ("Add grouped warp marker");
+    REQUIRE (model.addWarpMarkerForClip (cKick, 1.25, 2.5, 120.0).isValid());
+    const auto kickMarkers  = ProjectModel::getWarpMarkers (model.getSourceById (srcKick));
+    const auto snareMarkers = ProjectModel::getWarpMarkers (model.getSourceById (srcSnare));
+    const auto ohMarkers    = ProjectModel::getWarpMarkers (model.getSourceById (srcOh));
+    REQUIRE (kickMarkers.size()  == 1);
+    REQUIRE (snareMarkers.size() == 1);
+    REQUIRE (ohMarkers.size()    == 1);
+    CHECK (kickMarkers[0].sourceSeconds  == Approx (1.25));
+    CHECK (snareMarkers[0].sourceSeconds == Approx (1.75));   // +0.5 s clip offset preserved!
+    CHECK (ohMarkers[0].sourceSeconds    == Approx (1.25));
+    CHECK (snareMarkers[0].beat          == Approx (2.5));
+
+    model.undo.beginNewTransaction ("Move grouped warp marker");
+    model.moveWarpMarkerForClip (cKick, 0, 1.35);
+    CHECK (ProjectModel::getWarpMarkers (model.getSourceById (srcKick))[0].sourceSeconds  == Approx (1.35));
+    CHECK (ProjectModel::getWarpMarkers (model.getSourceById (srcSnare))[0].sourceSeconds == Approx (1.85));
+    CHECK (ProjectModel::getWarpMarkers (model.getSourceById (srcOh))[0].sourceSeconds    == Approx (1.35));
+
+    model.undo.beginNewTransaction ("Remove grouped warp marker");
+    model.removeWarpMarkerForClip (cKick, 0);
+    CHECK (ProjectModel::getWarpMarkers (model.getSourceById (srcKick)).empty());
+    CHECK (ProjectModel::getWarpMarkers (model.getSourceById (srcSnare)).empty());
+    CHECK (ProjectModel::getWarpMarkers (model.getSourceById (srcOh)).empty());
+
+    // 5. Phase-locked quick-swipe comping & full-take switching across all drum mics.
+    const auto srcKick2  = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-kick-t2.wav"));
+    const auto srcSnare2 = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-snare-t2.wav"));
+    const auto srcOh2    = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-oh-t2.wav"));
+    auto k2 = model.addClip (kick,  srcKick2,  1.0, 4.0, "Kick 2");
+    auto s2 = model.addClip (snare, srcSnare2, 1.0, 4.0, "Snare 2");
+    auto o2 = model.addClip (oh,    srcOh2,    1.0, 4.0, "OH 2");
+    model.recordTakeStash (kick,  k2);
+    model.recordTakeStash (snare, s2);
+    model.recordTakeStash (oh,    o2);
+
+    auto kickTake1 = ProjectModel::getTakes (kick).getChild (0);
+    REQUIRE (kickTake1.isValid());
+    REQUIRE (model.compTakeRange (kickTake1, 2.0, 3.5).isValid());
+
+    // Every drum track now has 3 comp segments: [1.0,2.0) T2, [2.0,3.5) T1, [3.5,5.0) T2.
+    CHECK (kick.getChildWithName  (ids::Clips).getNumChildren() == 3);
+    CHECK (snare.getChildWithName (ids::Clips).getNumChildren() == 3);
+    CHECK (oh.getChildWithName    (ids::Clips).getNumChildren() == 3);
+    bool snareHasTake1Comp = false, ohHasTake1Comp = false;
+    for (const auto c : snare.getChildWithName (ids::Clips))
+        if (c[ids::contentRef].toString() == srcSnare
+            && std::abs (model.clipStartSeconds (c) - 2.0) < 1.0e-4
+            && std::abs (model.clipLengthSeconds (c) - 1.5) < 1.0e-4)
+            snareHasTake1Comp = true;
+    for (const auto c : oh.getChildWithName (ids::Clips))
+        if (c[ids::contentRef].toString() == srcOh
+            && std::abs (model.clipStartSeconds (c) - 2.0) < 1.0e-4
+            && std::abs (model.clipLengthSeconds (c) - 1.5) < 1.0e-4)
+            ohHasTake1Comp = true;
+    CHECK (snareHasTake1Comp);
+    CHECK (ohHasTake1Comp);
+
+    // One undo reverts all 3 drum tracks together.
+    REQUIRE (model.undo.undo());
+    CHECK (kick.getChildWithName  (ids::Clips).getNumChildren() == 1);
+    CHECK (snare.getChildWithName (ids::Clips).getNumChildren() == 1);
+    CHECK (oh.getChildWithName    (ids::Clips).getNumChildren() == 1);
+
+    // Full take promotion switches all 3 tracks to Take 1 together.
+    kickTake1 = ProjectModel::getTakes (kick).getChild (0);
+    model.activateTake (kickTake1);
+    CHECK (kick.getChildWithName  (ids::Clips).getChild (0)[ids::contentRef].toString() == srcKick);
+    CHECK (snare.getChildWithName (ids::Clips).getChild (0)[ids::contentRef].toString() == srcSnare);
+    CHECK (oh.getChildWithName    (ids::Clips).getChild (0)[ids::contentRef].toString() == srcOh);
+
+    // 6. XML persistence and group removal cleanly unassigns members (undoable).
+    const auto tmpFile = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("dishsoap-editgroup-test", ".xml");
+    REQUIRE (model.saveTo (tmpFile));
+    ProjectModel reloaded;
+    REQUIRE (reloaded.loadFrom (tmpFile));
+    tmpFile.deleteFile();
+    CHECK (reloaded.editGroups().getNumChildren() == 1);
+    CHECK (reloaded.tracksInEditGroup (gid).size() == 3);
+
+    model.removeEditGroup (drums);
+    CHECK (ProjectModel::getTrackEditGroup (kick).isEmpty());
+    CHECK (ProjectModel::getTrackEditGroup (snare).isEmpty());
+    CHECK (ProjectModel::getTrackEditGroup (oh).isEmpty());
+    REQUIRE (model.undo.undo());
+    CHECK (ProjectModel::getTrackEditGroup (kick) == gid);
+    CHECK (model.tracksInEditGroup (gid).size() == 3);
+}

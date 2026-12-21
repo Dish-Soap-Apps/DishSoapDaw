@@ -345,6 +345,8 @@ namespace dishsoap
     public:
         std::function<void()>       onExport;           // bounce mix / stems
         std::function<void()>       onExportMidi;       // write MIDI tracks to a .mid
+        std::function<void()>       onImportDawProject; // import a cross-DAW .dawproject
+        std::function<void()>       onExportDawProject; // export to cross-DAW .dawproject
         std::function<void (bool)>  onPunchToggled;     // auto-punch record in the loop region
         std::function<void (int)>   onMidiRecordMode;   // 0 new take, 1 overdub, 2 replace
         std::function<void (int)>   onAudioRecordMode;  // 0 take, 1 layer, 2 replace

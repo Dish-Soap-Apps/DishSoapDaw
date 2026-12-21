@@ -895,6 +895,16 @@ namespace dishsoap
         void setWarpMarkerSourceSeconds (juce::ValueTree marker, double sourceSeconds);
         void removeWarpMarker (juce::ValueTree marker);
         void clearWarpMarkers (juce::ValueTree source);
+
+        // Clip-context warp marker edits: propagate identically (offset-aligned)
+        // across phase-locked EditGroup peer clips so multi-mic recordings stay
+        // phase-coherent when warped.
+        juce::ValueTree addWarpMarkerForClip (juce::ValueTree clip, double sourceSeconds,
+                                              double beat, double baseBpm);
+        void moveWarpMarkerForClip (juce::ValueTree clip, int markerIndex,
+                                    double newSourceSeconds);
+        void removeWarpMarkerForClip (juce::ValueTree clip, int markerIndex);
+        void clearWarpMarkersForClip (juce::ValueTree clip);
         static double getSourceWarpBpm (const juce::ValueTree& source, double fallbackBpm);
         static double sourceBeatAtTime (const juce::ValueTree& source, double sourceSeconds,
                                         double fallbackBpm);
@@ -919,6 +929,38 @@ namespace dishsoap
         void setClipFades (juce::ValueTree clip, double fadeIn, double fadeOut,
                            bool markAuto = false);
         void removeClip (juce::ValueTree clip);    // also GCs orphaned Sources
+        // Remove `clip` and any phase-locked EditGroup peer clips in one pass
+        // (caller owns the undo transaction). Returns the affected tracks.
+        juce::Array<juce::ValueTree> removeClipWithEditGroup (juce::ValueTree clip);
+
+        // ── Phase-locked multi-track edit & comp groups ───────────────────────
+        // Project > EditGroups > EditGroup { id, name, enabled, phaseLock,
+        // linkEdit, linkComp }. Orthogonal to visual folders, buses, and VCAs.
+        juce::ValueTree editGroups() const;
+        juce::ValueTree addEditGroup (const juce::String& name,
+                                      bool phaseLock = true,
+                                      bool linkEdit = true,
+                                      bool linkComp = true);
+        void removeEditGroup (juce::ValueTree group);
+        void setEditGroupName (juce::ValueTree group, const juce::String& name);
+        void setEditGroupEnabled (juce::ValueTree group, bool enabled);
+        void setEditGroupPhaseLock (juce::ValueTree group, bool phaseLock);
+        void setEditGroupLinkEdit (juce::ValueTree group, bool linkEdit);
+        void setEditGroupLinkComp (juce::ValueTree group, bool linkComp);
+        juce::ValueTree getEditGroupById (const juce::String& groupId) const;
+        static bool isEditGroupEnabled (const juce::ValueTree& group);
+        static bool isEditGroupPhaseLocked (const juce::ValueTree& group);
+        static bool isEditGroupEditLinked (const juce::ValueTree& group);
+        static bool isEditGroupCompLinked (const juce::ValueTree& group);
+
+        void setTrackEditGroup (juce::ValueTree track, const juce::String& groupId);
+        static juce::String getTrackEditGroup (const juce::ValueTree& track);
+        juce::Array<juce::ValueTree> tracksInEditGroup (const juce::String& groupId) const;
+        juce::Array<juce::ValueTree> activeEditGroupPeers (const juce::ValueTree& track,
+                                                           bool forComp = false) const;
+        // Returns `clip` followed by aligned clips on sibling tracks in its
+        // active edit-linked EditGroup (or just `{ clip }` when ungrouped).
+        juce::Array<juce::ValueTree> findEditGroupPeerClips (const juce::ValueTree& clip) const;
 
         // Glue a selection of MIDI clips on ONE track into a single clip
         // spanning from the earliest start to the latest end, with every note
@@ -1187,6 +1229,42 @@ namespace dishsoap
         // the post-fader internal output in stereo.
         void setTrackRecordSource (juce::ValueTree track, const juce::String& sourceId);
         static juce::String getTrackRecordSource (const juce::ValueTree& track);
+
+        // External hardware MIDI output (MIDI tracks only). Empty identifier = none.
+        // Channel 0 preserves each note/controller's own channel; 1..16 forces all
+        // channel-voice messages onto that channel.
+        void setTrackMidiOutput (juce::ValueTree track, const juce::String& deviceIdentifier,
+                                 int channel = 0);
+        static juce::String getTrackMidiOutDevice (const juce::ValueTree& track);
+        static int getTrackMidiOutChannel (const juce::ValueTree& track);
+
+        // Per-track external hardware audio insert (send out -> analog/outboard ->
+        // return in) with wet/dry blend and Ping-measured PDC latency compensation.
+        struct HardwareInsertConfig
+        {
+            bool  enabled        = false;
+            int   outChannel     = -1;    // zero-based physical first output channel
+            int   inChannel      = -1;    // zero-based physical first input channel
+            int   numChannels    = 2;     // 1 = mono, 2 = stereo
+            float sendDb         = 0.0f;  // -24..+12 dB
+            float returnDb       = 0.0f;  // -24..+12 dB
+            float mix            = 1.0f;  // 0..1
+            int   latencySamples = 0;     // 0..48000 samples
+
+            bool isConfigured() const noexcept
+            {
+                return outChannel >= 0 && inChannel >= 0;
+            }
+            bool isActive() const noexcept
+            {
+                return enabled && isConfigured();
+            }
+        };
+        static constexpr int maxHardwareInsertLatencySamples = 48000;
+        void setTrackHardwareInsert (juce::ValueTree track, const HardwareInsertConfig& config);
+        void setTrackHardwareInsertEnabled (juce::ValueTree track, bool enabled);
+        void setTrackHardwareInsertLatency (juce::ValueTree track, int latencySamples);
+        static HardwareInsertConfig getTrackHardwareInsert (const juce::ValueTree& track);
         // Per-track colour (timeline header/clips + mixer), as an ARGB int — the
         // model stays free of juce_graphics. Clear = auto-by-index.
         void setTrackColour (juce::ValueTree track, juce::uint32 argb);
@@ -1253,6 +1331,9 @@ namespace dishsoap
         // Split with NO transaction of its own, so the time-edit ops can compose
         // many splits into a single undoable step. splitClip() wraps this.
         juce::ValueTree splitClipImpl (juce::ValueTree clip, double atSeconds);
+        void activateTakeSingle (juce::ValueTree takeClip);
+        juce::ValueTree compTakeRangeSingle (juce::ValueTree takeClip, double from, double to);
+        juce::Array<juce::ValueTree> findEditGroupPeerTakes (const juce::ValueTree& takeClip) const;
         static void shiftClipAutomationPoints (juce::ValueTree clip,
                                                double deltaQuarter,
                                                juce::UndoManager* undo);

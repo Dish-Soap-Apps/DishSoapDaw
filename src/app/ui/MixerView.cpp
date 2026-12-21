@@ -1170,12 +1170,29 @@ namespace dishsoap
                                     + " - click to change");
         }
 
-        // Output link shows where the track flows (Master, or a bus/return).
+        // Output link shows where the track flows (Master, or a bus/return),
+        // plus an indicator when a MIDI track also targets external MIDI hardware.
         const auto outId = ProjectModel::getTrackOutput (track);
         auto dest = model.getTrackById (outId);
-        outputButton.setButtonText (String::fromUTF8 ("\xE2\x86\x92 ")
-                                    + (dest.isValid() ? dest[ids::name].toString()
-                                                      : String ("Master")));
+        const auto audioOutName = dest.isValid() ? dest[ids::name].toString() : String ("Master");
+        const auto midiOutId = ProjectModel::getTrackMidiOutDevice (track);
+        if (midiOutId.isNotEmpty())
+        {
+            const int midiCh = ProjectModel::getTrackMidiOutChannel (track);
+            String midiName = "MIDI";
+            if (owner.getMidiOutputs != nullptr)
+                for (const auto& dev : owner.getMidiOutputs())
+                    if (dev.identifier == midiOutId) { midiName = dev.name; break; }
+            outputButton.setButtonText (String::fromUTF8 ("\xE2\x86\x92 ") + audioOutName
+                                        + (midiCh > 0 ? " + Ch" + String (midiCh) : " + MIDI"));
+            outputButton.setTooltip ("Audio: " + audioOutName + " | Hardware MIDI Out: " + midiName
+                                     + (midiCh > 0 ? " (Ch " + String (midiCh) + ")" : " (Original ch)"));
+        }
+        else
+        {
+            outputButton.setButtonText (String::fromUTF8 ("\xE2\x86\x92 ") + audioOutName);
+            outputButton.setTooltip ("Track output: " + audioOutName + " - click to route");
+        }
 
         for (auto& row : sendRows)
         {
@@ -1341,10 +1358,112 @@ namespace dishsoap
             }
         }
 
+        std::vector<MixerView::MidiOutputInfo> midiOutputs;
+        if (track[ids::kind].toString() == "midi")
+        {
+            if (owner.getMidiOutputs != nullptr)
+                midiOutputs = owner.getMidiOutputs();
+            const auto curMidiDev = ProjectModel::getTrackMidiOutDevice (track);
+            const int  curMidiCh  = ProjectModel::getTrackMidiOutChannel (track);
+
+            menu.addSeparator();
+            menu.addSectionHeader ("Hardware MIDI Out");
+            menu.addItem (200, "None", true, curMidiDev.isEmpty());
+            bool foundSaved = curMidiDev.isEmpty();
+            for (size_t i = 0; i < midiOutputs.size() && i < 90; ++i)
+            {
+                const bool selected = midiOutputs[i].identifier == curMidiDev;
+                if (selected) foundSaved = true;
+                menu.addItem (201 + (int) i, midiOutputs[i].name, true, selected);
+            }
+            if (! foundSaved)
+                menu.addItem (299, curMidiDev + " (disconnected)", false, true);
+
+            PopupMenu chMenu;
+            chMenu.addItem (300, "Original (1-16)", true, curMidiCh == 0);
+            for (int ch = 1; ch <= 16; ++ch)
+                chMenu.addItem (300 + ch, "Channel " + String (ch), true, curMidiCh == ch);
+            menu.addSubMenu ("MIDI Channel", chMenu, curMidiDev.isNotEmpty());
+        }
+
+        std::vector<String> editGroupIds;
+        if (track[ids::kind].toString() == "audio" || track[ids::kind].toString() == "midi")
+        {
+            PopupMenu groupMenu;
+            const auto curGroup = ProjectModel::getTrackEditGroup (track);
+            groupMenu.addItem (400, "None (ungrouped)", true, curGroup.isEmpty());
+            for (const auto eg : model.editGroups())
+            {
+                const auto gid = eg[ids::id].toString();
+                editGroupIds.push_back (gid);
+                const bool on = ProjectModel::isEditGroupEnabled (eg);
+                groupMenu.addItem (401 + (int) editGroupIds.size() - 1,
+                                   eg[ids::name].toString() + (on ? String() : String (" (suspended)")),
+                                   true, curGroup == gid);
+            }
+            groupMenu.addSeparator();
+            groupMenu.addItem (490, "New Edit & Comp Group");
+            if (auto eg = model.getEditGroupById (curGroup); eg.isValid())
+            {
+                groupMenu.addSeparator();
+                groupMenu.addItem (491, "Group Active (Enabled)", true,
+                                   ProjectModel::isEditGroupEnabled (eg));
+            }
+            menu.addSeparator();
+            menu.addSubMenu ("Edit & Comp Group", groupMenu);
+        }
+
         menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&outputButton),
-            [safe = Component::SafePointer<ChannelStrip> (this), ids, vcaIds] (int result)
+            [safe = Component::SafePointer<ChannelStrip> (this), ids, vcaIds, midiOutputs, editGroupIds] (int result)
             {
                 if (safe == nullptr || result == 0) return;
+
+                if (result == 400 || (result >= 401 && result < 401 + (int) editGroupIds.size()))
+                {
+                    safe->model.undo.beginNewTransaction ("Assign edit group");
+                    safe->model.setTrackEditGroup (safe->track,
+                        result == 400 ? String() : editGroupIds[(size_t) (result - 401)]);
+                    return;
+                }
+                if (result == 490)
+                {
+                    auto eg = safe->model.addEditGroup ({});
+                    if (eg.isValid())
+                        safe->model.setTrackEditGroup (safe->track, eg[ids::id].toString());
+                    return;
+                }
+                if (result == 491)
+                {
+                    if (auto eg = safe->model.getEditGroupById (ProjectModel::getTrackEditGroup (safe->track)); eg.isValid())
+                    {
+                        safe->model.undo.beginNewTransaction ("Toggle edit group");
+                        safe->model.setEditGroupEnabled (eg, ! ProjectModel::isEditGroupEnabled (eg));
+                    }
+                    return;
+                }
+
+                if (result >= 300 && result <= 316)
+                {
+                    const auto dev = ProjectModel::getTrackMidiOutDevice (safe->track);
+                    if (dev.isNotEmpty())
+                    {
+                        safe->model.undo.beginNewTransaction ("External MIDI Channel");
+                        safe->model.setTrackMidiOutput (safe->track, dev, result - 300);
+                    }
+                    return;
+                }
+
+                if (result >= 200 && result < 299)
+                {
+                    safe->model.undo.beginNewTransaction ("External MIDI Output");
+                    if (result == 200)
+                        safe->model.setTrackMidiOutput (safe->track, {}, 0);
+                    else if ((size_t) (result - 201) < midiOutputs.size())
+                        safe->model.setTrackMidiOutput (safe->track,
+                            midiOutputs[(size_t) (result - 201)].identifier,
+                            ProjectModel::getTrackMidiOutChannel (safe->track));
+                    return;
+                }
 
                 if (result >= 100)
                 {

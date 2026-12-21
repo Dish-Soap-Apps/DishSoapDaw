@@ -84,11 +84,8 @@ namespace dishsoap
             };
             wave.onWarpMarkerMoved = [this] (int index, double fraction)
             {
-                auto source = sourceTree();
-                auto markers = ProjectModel::getWarpMarkers (source);
-                if (index >= 0 && index < (int) markers.size() && srcLenSec > 0.0)
-                    model.setWarpMarkerSourceSeconds (markers[(size_t) index].tree,
-                                                      fraction * srcLenSec);
+                if (clip.isValid() && srcLenSec > 0.0)
+                    model.moveWarpMarkerForClip (clip, index, fraction * srcLenSec);
             };
             wave.onWarpMarkerAdded = [this] (double fraction)
             {
@@ -96,10 +93,9 @@ namespace dishsoap
             };
             wave.onWarpMarkerRemoved = [this] (int index)
             {
-                auto markers = ProjectModel::getWarpMarkers (sourceTree());
-                if (index < 0 || index >= (int) markers.size()) return;
+                if (! clip.isValid()) return;
                 model.undo.beginNewTransaction ("Remove warp marker");
-                model.removeWarpMarker (markers[(size_t) index].tree);
+                model.removeWarpMarkerForClip (clip, index);
                 refreshWarpOverlay();
             };
             setWantsKeyboardFocus (true);   // spacebar audition
@@ -499,7 +495,7 @@ namespace dishsoap
             const double beat = std::round (naturalBeat * 4.0) / 4.0;   // nearest 1/16 note
             if (beat <= 0.0) return;
             model.undo.beginNewTransaction ("Add warp marker");
-            model.addWarpMarker (source, sourceSeconds, beat, bpm);
+            model.addWarpMarkerForClip (clip, sourceSeconds, beat, bpm);
             refreshWarpOverlay();
         }
 
@@ -525,7 +521,7 @@ namespace dishsoap
                     else if (result == 3)
                     {
                         model.undo.beginNewTransaction ("Clear warp markers");
-                        model.clearWarpMarkers (sourceTree());
+                        model.clearWarpMarkersForClip (clip);
                         refreshWarpOverlay();
                     }
                 });
@@ -577,7 +573,7 @@ namespace dishsoap
                     if (sourceTime - lastTime < 0.06) continue;
                     const double naturalBeat = sourceTime * baseBpm / 60.0;
                     const double gridBeat = std::round (naturalBeat * 4.0) / 4.0;
-                    if (model.addWarpMarker (source, sourceTime, gridBeat, baseBpm).isValid())
+                    if (model.addWarpMarkerForClip (clip, sourceTime, gridBeat, baseBpm).isValid())
                     { lastTime = sourceTime; ++added; }
                 }
             refreshWarpOverlay();

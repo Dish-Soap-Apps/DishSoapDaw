@@ -11,6 +11,7 @@
 #include "dsp/Resampler.h"
 #include "dsp/SampleRateConversion.h"
 #include "ExportFileTransaction.h"
+#include "Loudness.h"
 #include "TruePeak.h"
 
 namespace dishsoap
@@ -67,7 +68,10 @@ namespace dishsoap
                                                    const std::function<bool (double)>& progress = {},
                                                    double startSeconds = 0.0,
                                                    TailMode tail = TailMode::none,
-                                                   bool* tailReachedLimit = nullptr)
+                                                   bool* tailReachedLimit = nullptr,
+                                                   NormalizeMode normalizeMode = NormalizeMode::off,
+                                                   double targetLufs = -14.0,
+                                                   double truePeakCeilingDb = -1.0)
     {
         if (tailReachedLimit != nullptr)
             *tailReachedLimit = false;
@@ -217,14 +221,11 @@ namespace dishsoap
 
         if (engine.didOfflineSourceFail()) return {};
 
-        if (normalize)
-        {
-            // Normalise to -1 dBTP using the TRUE peak, so the file can't
-            // inter-sample-clip on playback/encoding.
-            const float tp = juce::Decibels::decibelsToGain ((float) truePeakDb (mix));
-            if (tp > 0.0001f)
-                mix.applyGain (juce::Decibels::decibelsToGain (-1.0f) / tp);
-        }
+        const auto effectiveNorm = normalizeMode != NormalizeMode::off
+            ? normalizeMode
+            : (normalize ? NormalizeMode::truePeak : NormalizeMode::off);
+        if (effectiveNorm != NormalizeMode::off)
+            applyDeliveryNormalization (mix, sampleRate, effectiveNorm, targetLufs, truePeakCeilingDb);
         return mix;
     }
 
@@ -283,8 +284,8 @@ namespace dishsoap
         return out;
     }
 
-    // Write `buffer` through `fmt` at 16 or 24 bits, dithering at 16 per the
-    // mode above. (WAV and FLAC are both integer PCM, so it applies to each.)
+    // Write `buffer` through `fmt` at 16, 24, or (for WAV) 32-bit IEEE float,
+    // dithering at 16-bit PCM per the mode above.
     inline bool writeWith (juce::AudioFormat& fmt, const juce::AudioBuffer<float>& buffer,
                            double sampleRate, const juce::File& file, int bitDepth,
                            int dither = 1, const DeliveryMetadata& metadata = {})
@@ -294,11 +295,18 @@ namespace dishsoap
         if (stream == nullptr)
             return false;
 
+        const bool isWav = dynamic_cast<juce::WavAudioFormat*> (&fmt) != nullptr;
+        const int effectiveBits = (bitDepth == 32 && isWav) ? 32
+                                : (bitDepth == 16 ? 16 : 24);
+
         auto options = juce::AudioFormatWriterOptions()
                            .withSampleRate (sampleRate)
                            .withNumChannels (buffer.getNumChannels())
-                           .withBitsPerSample (bitDepth == 16 ? 16 : 24);
-        if (dynamic_cast<juce::WavAudioFormat*> (&fmt) != nullptr)
+                           .withBitsPerSample (effectiveBits);
+        if (effectiveBits == 32 && isWav)
+            options = options.withSampleFormat (
+                juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        if (isWav)
         {
             if (metadata.title.isNotEmpty())
                 options = options.withMetadata (juce::WavAudioFormat::riffInfoTitle,
@@ -317,7 +325,7 @@ namespace dishsoap
             return false;
 
         bool wrote = false;
-        if (bitDepth == 16 && dither > 0)
+        if (effectiveBits == 16 && dither > 0)
         {
             auto d = applyDither (buffer, static_cast<Dither> (juce::jlimit (0, 2, dither)));
             wrote = writer->writeFromAudioSampleBuffer (d, 0, d.getNumSamples());
@@ -352,6 +360,138 @@ namespace dishsoap
     {
         juce::WavAudioFormat wav;
         return writeWith (wav, buffer, sampleRate, file, bitDepth, dither, metadata);
+    }
+
+    // AIFF: uncompressed big-endian PCM (16- or 24-bit), widely requested in
+    // Logic/Pro Tools and broadcast mastering workflows.
+    inline bool writeAiff (const juce::AudioBuffer<float>& buffer, double sampleRate,
+                           const juce::File& file, int bitDepth = 24, int dither = 1,
+                           const DeliveryMetadata& metadata = {})
+    {
+        juce::AiffAudioFormat aiff;
+        return writeWith (aiff, buffer, sampleRate, file, bitDepth == 16 ? 16 : 24, dither, metadata);
+    }
+
+    struct SystemMp3Encoder
+    {
+        juce::File executable;
+        bool isLame = false;
+
+        bool isValid() const noexcept { return executable.existsAsFile(); }
+    };
+
+    // Locates an optional system MP3 encoder (`lame` or `ffmpeg`) without
+    // invoking a shell, keeping Dish Soap zero-dependency and license-clean.
+    inline SystemMp3Encoder findSystemMp3Encoder()
+    {
+        juce::StringArray searchDirs;
+        const auto envPath = juce::SystemStats::getEnvironmentVariable ("PATH", {});
+       #if JUCE_WINDOWS
+        searchDirs.addTokens (envPath, ";", "\"");
+        const char* names[] { "lame.exe", "ffmpeg.exe" };
+       #else
+        searchDirs.addTokens (envPath, ":", "\"");
+        searchDirs.addIfNotAlreadyThere ("/usr/bin");
+        searchDirs.addIfNotAlreadyThere ("/usr/local/bin");
+        searchDirs.addIfNotAlreadyThere ("/opt/homebrew/bin");
+        const char* names[] { "lame", "ffmpeg" };
+       #endif
+        for (int n = 0; n < 2; ++n)
+        {
+            for (const auto& dir : searchDirs)
+            {
+                if (dir.trim().isEmpty())
+                    continue;
+                const auto candidate = juce::File (dir.trim()).getChildFile (names[n]);
+                if (candidate.existsAsFile())
+                    return { candidate, n == 0 };
+            }
+        }
+        return {};
+    }
+
+    inline bool isMp3ExportAvailable()
+    {
+        return findSystemMp3Encoder().isValid();
+    }
+
+    // Writes an MP3 file by encoding a temporary 24-bit PCM WAV through the
+    // discovered system `lame` or `ffmpeg` executable. Uses a direct argv array
+    // (never a shell) and commits atomically via TemporaryFile.
+    inline bool writeMp3 (const juce::AudioBuffer<float>& buffer, double sampleRate,
+                          const juce::File& file, int kbps = 320,
+                          const DeliveryMetadata& metadata = {})
+    {
+        const auto encoder = findSystemMp3Encoder();
+        if (! encoder.isValid())
+            return false;
+
+        const int clampedKbps = juce::jlimit (64, 320, kbps);
+        const auto tempWavFile = file.getParentDirectory().getNonexistentChildFile (
+            ".dishsoap-mp3-src-" + juce::Uuid().toString(), ".wav", false);
+        struct TempCleanup
+        {
+            juce::File f;
+            ~TempCleanup() { if (f.existsAsFile()) f.deleteFile(); }
+        } cleanup { tempWavFile };
+
+        if (! writeWav (buffer, sampleRate, tempWavFile, 24, 0, {}))
+            return false;
+
+        juce::TemporaryFile temporary (file);
+        const auto outPath = temporary.getFile().getFullPathName();
+        juce::StringArray args;
+        args.add (encoder.executable.getFullPathName());
+        if (encoder.isLame)
+        {
+            args.add ("--silent");
+            args.add ("-b");
+            args.add (juce::String (clampedKbps));
+            args.add ("-q");
+            args.add ("0");
+            if (metadata.title.isNotEmpty())
+                { args.add ("--tt"); args.add (metadata.title); }
+            if (metadata.artist.isNotEmpty())
+                { args.add ("--ta"); args.add (metadata.artist); }
+            if (metadata.hasValidIsrc())
+                { args.add ("--tv"); args.add ("TSRC=" + metadata.isrc); }
+            args.add (tempWavFile.getFullPathName());
+            args.add (outPath);
+        }
+        else
+        {
+            args.add ("-y");
+            args.add ("-v");
+            args.add ("error");
+            args.add ("-i");
+            args.add (tempWavFile.getFullPathName());
+            args.add ("-vn");
+            args.add ("-c:a");
+            args.add ("libmp3lame");
+            args.add ("-b:a");
+            args.add (juce::String (clampedKbps) + "k");
+            args.add ("-f");
+            args.add ("mp3");
+            if (metadata.title.isNotEmpty())
+                { args.add ("-metadata"); args.add ("title=" + metadata.title); }
+            if (metadata.artist.isNotEmpty())
+                { args.add ("-metadata"); args.add ("artist=" + metadata.artist); }
+            if (metadata.hasValidIsrc())
+                { args.add ("-metadata"); args.add ("TSRC=" + metadata.isrc); }
+            args.add (outPath);
+        }
+
+        juce::ChildProcess proc;
+        if (! proc.start (args, 0))
+            return false;
+        if (! proc.waitForProcessToFinish (120000))
+        {
+            proc.kill();
+            return false;
+        }
+        if (proc.getExitCode() != 0 || temporary.getFile().getSize() <= 0)
+            return false;
+        return temporary.overwriteTargetFileWithTemporary();
     }
 
     // Ogg Vorbis: lossy delivery, for sending a mix to someone rather than

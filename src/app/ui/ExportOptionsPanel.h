@@ -52,16 +52,24 @@ namespace dishsoap
             rangeBox.setItemEnabled (3, hasSelection);
             rangeBox.setSelectedId (1, juce::dontSendNotification);
 
+            mp3Available = isMp3ExportAvailable();
+
             setupRow (formatLabel, "Format", formatBox);
             formatBox.addItem ("WAV 24-bit", 1);
-            formatBox.addItem ("WAV 16-bit (dithered)", 2);
-            formatBox.addItem ("FLAC 24-bit (lossless)", 3);
-            // Ogg Vorbis rather than MP3: JUCE already ships the codec, it is
-            // BSD-licensed (no patent question for an AGPLv3 project) and it
-            // sounds better per bitrate. Two quality points rather than a
-            // slider - "good enough to send" and "as good as lossy gets".
-            formatBox.addItem ("Ogg Vorbis (smaller, ~160 kbps)", 4);
-            formatBox.addItem ("Ogg Vorbis (best quality)", 5);
+            formatBox.addItem ("WAV 32-bit float (mastering)", 2);
+            formatBox.addItem ("WAV 16-bit (dithered)", 3);
+            formatBox.addItem ("AIFF 24-bit", 4);
+            formatBox.addItem ("AIFF 16-bit (dithered)", 5);
+            formatBox.addItem ("FLAC 24-bit (lossless)", 6);
+            // Ogg Vorbis is built directly into JUCE (zero external dependencies).
+            formatBox.addItem ("Ogg Vorbis (smaller, ~160 kbps)", 7);
+            formatBox.addItem ("Ogg Vorbis (best quality)", 8);
+            formatBox.addItem (mp3Available ? "MP3 (320 kbps)"
+                                            : "MP3 320 kbps (install lame or ffmpeg)", 9);
+            formatBox.addItem (mp3Available ? "MP3 (192 kbps)"
+                                            : "MP3 192 kbps (install lame or ffmpeg)", 10);
+            formatBox.setItemEnabled (9, mp3Available);
+            formatBox.setItemEnabled (10, mp3Available);
             formatBox.setSelectedId (1, juce::dontSendNotification);
 
             // One render, two files. Greyed against itself below, so you cannot
@@ -71,6 +79,8 @@ namespace dishsoap
             companionBox.addItem ("An Ogg Vorbis copy", 2);
             companionBox.addItem ("A FLAC copy", 3);
             companionBox.addItem ("A 16-bit WAV copy", 4);
+            companionBox.addItem (mp3Available ? "An MP3 copy (320 kbps)"
+                                               : "An MP3 copy (install lame or ffmpeg)", 5);
             companionBox.setSelectedId (1, juce::dontSendNotification);
             companionBox.setTooltip ("A second file from the same render, beside the first - "
                                      "a master to keep and a copy to send, in one pass.");
@@ -128,9 +138,18 @@ namespace dishsoap
                                   "10 kHz where you cannot hear it - best for a final master, "
                                   "but use Flat if the file will be processed again.");
 
-            addAndMakeVisible (normalizeToggle);
-            normalizeToggle.setColour (juce::ToggleButton::textColourId, c::text);
-            normalizeToggle.setVisible (! stems);
+            setupRow (normLabel, "Level", normBox);
+            normBox.addItem ("Off (as mixed)", 1);
+            normBox.addItem ("True Peak (-1.0 dBTP)", 2);
+            normBox.addItem ("Streaming (-14 LUFS / -1 dBTP)", 3);
+            normBox.addItem ("Apple / Podcast (-16 LUFS / -1 dBTP)", 4);
+            normBox.addItem ("Broadcast EBU R128 (-23 LUFS / -1 dBTP)", 5);
+            normBox.addItem ("Club / Loud (-9 LUFS / -1 dBTP)", 6);
+            normBox.setSelectedId (1, juce::dontSendNotification);
+            normBox.setTooltip ("Optional BS.1770 integrated loudness or true-peak normalization. "
+                                "LUFS modes automatically respect the -1 dBTP ceiling so peaks never clip.");
+            normLabel.setVisible (! stems);
+            normBox.setVisible (! stems);
 
             addAndMakeVisible (exportButton);
             exportButton.onClick = [this]
@@ -150,9 +169,10 @@ namespace dishsoap
 
             loadPresets();
             wirePresetControls();
+            refreshDitherState();
 
             // Presets add one full row; keep every control at a comfortable hit size.
-            setSize (420, 380);
+            setSize (440, 396);
         }
 
         // Start from these settings instead of the defaults (a request from a
@@ -204,7 +224,7 @@ namespace dishsoap
             }
             layoutRow (tailLabel,   tailBox);
             if (! stems)
-                normalizeToggle.setBounds (row());
+                layoutRow (normLabel, normBox);
             layoutRow (ditherLabel, ditherBox);
 
             auto buttons = getLocalBounds().reduced (sp::lg).removeFromBottom (30);
@@ -222,11 +242,31 @@ namespace dishsoap
             p.useLoopRegion = rangeBox.getSelectedId() == 2;
             p.useSelection  = rangeBox.getSelectedId() == 3;
             const int fmt = formatBox.getSelectedId();
-            p.bitDepth      = fmt == 2 ? 16 : 24;
-            p.flac          = fmt == 3;
-            p.ogg           = fmt == 4 || fmt == 5;
-            p.oggQuality    = fmt == 5 ? 10 : 6;
-            p.normalize     = ! stems && normalizeToggle.getToggleState();
+            p.bitDepth      = fmt == 2 ? 32 : (fmt == 3 || fmt == 5 ? 16 : 24);
+            p.aiff          = fmt == 4 || fmt == 5;
+            p.flac          = fmt == 6;
+            p.ogg           = fmt == 7 || fmt == 8;
+            p.oggQuality    = fmt == 8 ? 10 : 6;
+            p.mp3           = fmt == 9 || fmt == 10;
+            p.mp3Kbps       = fmt == 10 ? 192 : 320;
+            if (! stems)
+            {
+                const int normId = normBox.getSelectedId();
+                if (normId == 2)
+                {
+                    p.normalize = true;
+                    p.normalizeMode = NormalizeMode::truePeak;
+                    p.truePeakCeilingDb = -1.0;
+                }
+                else if (normId >= 3)
+                {
+                    static constexpr double targets[] { -14.0, -16.0, -23.0, -9.0 };
+                    p.normalize = true;
+                    p.normalizeMode = NormalizeMode::lufs;
+                    p.targetLufs = targets[juce::jlimit (0, 3, normId - 3)];
+                    p.truePeakCeilingDb = -1.0;
+                }
+            }
             p.dither        = ditherBox.getSelectedId() - 1;
             p.companion     = stems ? 0 : companionBox.getSelectedId() - 1;
             p.stemGroup     = stems ? stemGroupBox.getSelectedId() - 1 : 0;
@@ -246,11 +286,16 @@ namespace dishsoap
             const int wantedRange = p.useSelection ? 3 : p.useLoopRegion ? 2 : 1;
             rangeBox.setSelectedId (rangeBox.isItemEnabled (wantedRange) ? wantedRange : 1,
                                     juce::dontSendNotification);
-            formatBox.setSelectedId (p.ogg ? (p.oggQuality >= 9 ? 5 : 4)
-                                           : p.flac ? 3 : p.bitDepth == 16 ? 2 : 1,
-                                     juce::dontSendNotification);
+            int fmtId = 1;
+            if (p.mp3 && mp3Available)       fmtId = p.mp3Kbps <= 224 ? 10 : 9;
+            else if (p.ogg)                  fmtId = p.oggQuality >= 9 ? 8 : 7;
+            else if (p.flac)                 fmtId = 6;
+            else if (p.aiff)                 fmtId = p.bitDepth == 16 ? 5 : 4;
+            else if (p.bitDepth == 32)       fmtId = 2;
+            else if (p.bitDepth == 16)       fmtId = 3;
+            formatBox.setSelectedId (fmtId, juce::dontSendNotification);
             refreshCompanionOptions();
-            companionBox.setSelectedId (juce::jlimit (1, 4, p.companion + 1),
+            companionBox.setSelectedId (juce::jlimit (1, 5, p.companion + 1),
                                         juce::dontSendNotification);
             if (! companionBox.isItemEnabled (companionBox.getSelectedId()))
                 companionBox.setSelectedId (1, juce::dontSendNotification);
@@ -262,12 +307,27 @@ namespace dishsoap
                                    juce::dontSendNotification);
             ditherBox.setSelectedId (juce::jlimit (1, 3, p.dither + 1),
                                      juce::dontSendNotification);
-            normalizeToggle.setToggleState (! stems && p.normalize, juce::dontSendNotification);
+            int normId = 1;
+            if (! stems)
+            {
+                const auto mode = p.effectiveNormalizeMode();
+                if (mode == NormalizeMode::truePeak)
+                    normId = 2;
+                else if (mode == NormalizeMode::lufs)
+                {
+                    if (p.targetLufs <= -20.0)      normId = 5; // -23 LUFS
+                    else if (p.targetLufs <= -15.0) normId = 4; // -16 LUFS
+                    else if (p.targetLufs >= -11.5) normId = 6; // -9 LUFS
+                    else                            normId = 3; // -14 LUFS
+                }
+            }
+            normBox.setSelectedId (normId, juce::dontSendNotification);
             stemGroupBox.setSelectedId (juce::jlimit (1, 3, p.stemGroup + 1),
                                         juce::dontSendNotification);
             stemNameEditor.setText (p.stemNameTemplate.isNotEmpty()
                                         ? p.stemNameTemplate : juce::String ("{index} {track}"),
                                     false);
+            refreshDitherState();
             applyingPreset = false;
         }
 
@@ -391,14 +451,14 @@ namespace dishsoap
             savePresetButton.onClick = [this] { promptSavePreset(); };
             deletePresetButton.onClick = [this] { promptDeleteSelectedPreset(); };
             rangeBox.onChange = [this] { markCustom(); };
-            formatBox.onChange = [this] { refreshCompanionOptions(); markCustom(); };
-            companionBox.onChange = [this] { markCustom(); };
+            formatBox.onChange = [this] { refreshCompanionOptions(); refreshDitherState(); markCustom(); };
+            companionBox.onChange = [this] { refreshDitherState(); markCustom(); };
             rateBox.onChange = [this] { markCustom(); };
             stemGroupBox.onChange = [this] { markCustom(); };
             stemNameEditor.onTextChange = [this] { markCustom(); };
             tailBox.onChange = [this] { markCustom(); };
             ditherBox.onChange = [this] { markCustom(); };
-            normalizeToggle.onClick = [this] { markCustom(); };
+            normBox.onChange = [this] { markCustom(); };
         }
 
         // Grey out the companion that matches what is already being exported -
@@ -406,25 +466,35 @@ namespace dishsoap
         void refreshCompanionOptions()
         {
             const int fmt = formatBox.getSelectedId();
-            companionBox.setItemEnabled (2, ! (fmt == 4 || fmt == 5));   // ogg
-            companionBox.setItemEnabled (3, fmt != 3);                   // flac
-            companionBox.setItemEnabled (4, fmt != 2);                   // wav16
+            companionBox.setItemEnabled (2, ! (fmt == 7 || fmt == 8));   // ogg
+            companionBox.setItemEnabled (3, fmt != 6);                   // flac
+            companionBox.setItemEnabled (4, fmt != 3);                   // wav16
+            companionBox.setItemEnabled (5, mp3Available && ! (fmt == 9 || fmt == 10)); // mp3
             if (! companionBox.isItemEnabled (companionBox.getSelectedId()))
                 companionBox.setSelectedId (1, juce::dontSendNotification);
         }
 
+        void refreshDitherState()
+        {
+            const int fmt = formatBox.getSelectedId();
+            const bool uses16Bit = fmt == 3 || fmt == 5
+                || (! stems && companionBox.getSelectedId() == 4);
+            ditherBox.setEnabled (uses16Bit);
+            ditherLabel.setAlpha (uses16Bit ? 1.0f : 0.45f);
+        }
+
         AppSettings& settings;
         bool stems;
+        bool mp3Available = false;
         bool applyingPreset = false;
         std::vector<ExportPreset> allPresets, visiblePresets;
         juce::Label presetLabel, rangeLabel, formatLabel, rateLabel, tailLabel, companionLabel,
-                    ditherLabel, stemGroupLabel, stemNameLabel;
-        juce::ComboBox presetBox, rangeBox, formatBox, rateBox, tailBox, companionBox, ditherBox,
-                       stemGroupBox;
+                    normLabel, ditherLabel, stemGroupLabel, stemNameLabel;
+        juce::ComboBox presetBox, rangeBox, formatBox, rateBox, tailBox, companionBox, normBox,
+                       ditherBox, stemGroupBox;
         juce::TextEditor stemNameEditor;
         ActionButton savePresetButton { "Save", ActionRole::secondary };
         ActionButton deletePresetButton { "Delete", ActionRole::quietDanger };
-        juce::ToggleButton normalizeToggle { "Normalize to -1 dBTP" };
         ActionButton exportButton { "Export Now...", ActionRole::primary };
         ActionButton queueButton { "Add to Queue...", ActionRole::secondary };
         ActionButton cancelButton { "Cancel", ActionRole::quiet };

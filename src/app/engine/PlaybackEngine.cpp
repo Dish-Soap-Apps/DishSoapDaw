@@ -314,6 +314,27 @@ namespace dishsoap
         instrumentChainSignature.fill (0);
         audioTrackIdentities.fill (0);
 
+        for (auto& b : externalMidiOutScratch)     { b.ensureSize (2048); b.clear(); }
+        for (auto& b : externalMidiReleaseScratch) { b.ensureSize (1024); b.clear(); }
+        for (auto& held : externalMidiHeld)        held.clear();
+        externalMidiPortSeen.fill (-1);
+        externalMidiChannelSeen.fill (0);
+        externalMidiReleasePort.fill (-1);
+        externalMidiReleaseChannel.fill (0);
+
+        hardwareInputScratch.setSize (maxHardwareChannels, maxBlockSize, false, false, true);
+        hardwareInputScratch.clear();
+        hardwareInputCapturedChannels = 0;
+        hardwareSendScratch.resize ((size_t) maxTracks);
+        for (auto& b : hardwareSendScratch)
+        {
+            b.setSize (2, maxBlockSize);
+            b.clear();
+        }
+        hardwareSendActive.fill (false);
+        hwPingActive = false;
+        hwPingEmitted = false;
+
         masterGain.reset (sampleRate, 0.03);
         masterGain.setCurrentAndTargetValue (
             juce::Decibels::decibelsToGain (masterGainDb.load()));
@@ -517,6 +538,19 @@ namespace dishsoap
     void PlaybackEngine::captureInput (const juce::AudioBuffer<float>& buffer)
     {
         const int numSamples = buffer.getNumSamples();
+
+        // Snapshot raw hardware input channels for hardware audio inserts and
+        // round-trip Ping measurement before process() clears the shared buffer.
+        const int hwChannels = juce::jmin (buffer.getNumChannels(),
+                                           hardwareInputScratch.getNumChannels());
+        const int hwSamples = juce::jmin (numSamples,
+                                          hardwareInputScratch.getNumSamples());
+        for (int ch = 0; ch < hwChannels; ++ch)
+            hardwareInputScratch.copyFrom (ch, 0, buffer, ch, 0, hwSamples);
+        for (int ch = hwChannels; ch < hardwareInputCapturedChannels; ++ch)
+            if (ch < hardwareInputScratch.getNumChannels())
+                hardwareInputScratch.clear (ch, 0, hwSamples);
+        hardwareInputCapturedChannels = hwChannels;
 
         // Claim the current take generation before doing any FIFO work. Stop
         // invalidates that generation and waits for claimed writers; a writer
@@ -739,7 +773,10 @@ namespace dishsoap
     }
 
     void PlaybackEngine::process (juce::AudioBuffer<float>& buffer,
-                                  juce::AudioBuffer<float>* cueOutput)
+                                  juce::AudioBuffer<float>* cueOutput,
+                                  juce::AudioBuffer<float>* deviceOutput,
+                                  int mainOffset,
+                                  int cueOffset)
     {
         // Flush denormals to zero for the whole callback — quiet tails (reverb
         // decay, ringing filters) otherwise hit the CPU's slow denormal path.
@@ -1035,7 +1072,8 @@ namespace dishsoap
             if (rt < 0 || rt >= maxTracks || hasInstrumentSlotOf (rt))
                 continue;
             if (state != nullptr && (rt >= (int) state->tracks.size()
-                                     || ! state->tracks[(size_t) rt].isMidi))
+                                     || ! state->tracks[(size_t) rt].isMidi
+                                     || state->tracks[(size_t) rt].externalMidiPort >= 0))
                 continue;
             const auto msg = e.message();
             if (msg.isNoteOn())
@@ -1113,6 +1151,8 @@ namespace dishsoap
                         buffer.addFrom (ch, 0, monitorScratch, juce::jmin (ch, 1), 0, numSamples);
 
                 renderCalibrationBurst (buffer);   // calibration runs while stopped
+                processHardwarePing (deviceOutput, mainOffset, numChannels,
+                                     cueOutput, cueOffset, numSamples);
             }
             updateLoudness (buffer, numSamples);
             clickSample = -1; lastClickPulse = -1;   // no metronome while stopped
@@ -1196,6 +1236,9 @@ namespace dishsoap
                         o.note = -1;
                     instrumentHeld[(size_t) t].clear();
                     audioFxHeld[(size_t) t].clear();
+                    externalMidiHeld[(size_t) t].clear();
+                    externalMidiPortSeen[(size_t) t] = -1;
+                    externalMidiChannelSeen[(size_t) t] = 0;
                     instrumentChainSignature[(size_t) t] = 0;
                     for (auto& f : inputHp[(size_t) t])
                         f.reset();
@@ -1233,6 +1276,11 @@ namespace dishsoap
             auto& nodePluginBus = scratch.pluginBus;
             nodeMidi.clear();
             pluginAuxBuffers[(size_t) t].clear (0, numSamples);
+            externalMidiOutScratch[(size_t) t].clear();
+            externalMidiReleaseScratch[(size_t) t].clear();
+            externalMidiReleasePort[(size_t) t] = -1;
+            externalMidiReleaseChannel[(size_t) t] = 0;
+            hardwareSendActive[(size_t) t] = false;
 
             const auto& track = state->tracks[(size_t) t];
             auto& buf = trackBuffers[(size_t) t];
@@ -1271,8 +1319,10 @@ namespace dishsoap
             }
             juce::AudioProcessor* instrument = activeInstrumentSlot != nullptr
                                              ? activeInstrumentSlot->instance.get() : nullptr;
-            const bool useBuiltinSynth = track.isMidi && ! hasInstrumentSlot;
-            const bool hasPluginMidiConsumer = activeInstrumentSlot != nullptr || hasMidiAudioFx;
+            const bool hasExternalMidiOut = track.isMidi && ! offline && track.externalMidiPort >= 0;
+            const bool useBuiltinSynth = track.isMidi && ! hasInstrumentSlot && ! hasExternalMidiOut;
+            const bool hasPluginMidiConsumer = activeInstrumentSlot != nullptr
+                                            || hasMidiAudioFx || hasExternalMidiOut;
 
             appendMpeSetup (t, instrument, nodeMidi);
 
@@ -1916,6 +1966,119 @@ namespace dishsoap
             if (! inputStageApplied)
                 applyTrackInputStage();
 
+            // External hardware MIDI output: mirror the post-MIDI-FX stream
+            // (with held-note tracking and stop/seek/panic/port-change flush)
+            // into this track's private scratch; reduceTrackOutputs pushes it
+            // serially into ExternalMidiSink on the main audio thread.
+            if (! offline && track.isMidi)
+            {
+                auto& heldExt = externalMidiHeld[(size_t) t];
+                const int prevPort = externalMidiPortSeen[(size_t) t];
+                const int prevChan = externalMidiChannelSeen[(size_t) t];
+                const bool portChanged = prevPort != track.externalMidiPort
+                                      || prevChan != track.externalMidiChannel;
+                if (portChanged && prevPort >= 0 && heldExt.any())
+                {
+                    externalMidiReleasePort[(size_t) t] = prevPort;
+                    externalMidiReleaseChannel[(size_t) t] = prevChan;
+                    heldExt.releaseAll (externalMidiReleaseScratch[(size_t) t], 0);
+                }
+                externalMidiPortSeen[(size_t) t] = track.externalMidiPort;
+                externalMidiChannelSeen[(size_t) t] = track.externalMidiChannel;
+
+                if (hasExternalMidiOut)
+                {
+                    auto& extOut = externalMidiOutScratch[(size_t) t];
+                    const bool doFlush = flushPluginsOnCut || releaseHeldOnJump;
+                    if (doFlush)
+                    {
+                        heldExt.releaseAll (extOut, 0);
+                        const bool singleCh = track.externalMidiChannel >= 1
+                                           && track.externalMidiChannel <= 16;
+                        const int firstCh = singleCh ? track.externalMidiChannel : 1;
+                        const int lastCh  = singleCh ? track.externalMidiChannel : 16;
+                        if (flushPluginsOnCut)
+                        {
+                            for (int ch = firstCh; ch <= lastCh; ++ch)
+                            {
+                                extOut.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
+                                extOut.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
+                                if (cutSound)
+                                    extOut.addEvent (juce::MidiMessage::allSoundOff (ch), 0);
+                            }
+                        }
+                        else if (releaseHeldOnJump)
+                        {
+                            for (int ch = firstCh; ch <= lastCh; ++ch)
+                                extOut.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
+                        }
+                    }
+                    extOut.addEvents (nodeMidi, 0, -1, 0);
+                    heldExt.observe (extOut);
+                }
+                else
+                {
+                    heldExt.clear();
+                }
+            }
+
+            // Hardware audio insert: send post-insert signal to physical output
+            // channel(s) and blend the hardware return captured at callback
+            // entry back into the channel strip. Bypassed during offline render.
+            if (! offline && track.hwInsert.enabled
+                && track.hwInsert.outChannel >= 0 && track.hwInsert.inChannel >= 0)
+            {
+                auto& sendBuf = hardwareSendScratch[(size_t) t];
+                const int copySamples = juce::jmin (numSamples, sendBuf.getNumSamples());
+                const float sendG = track.hwInsert.sendGain;
+                const float retG  = track.hwInsert.returnGain;
+                const float mix   = juce::jlimit (0.0f, 1.0f, track.hwInsert.mix);
+                const float dry   = 1.0f - mix;
+                const float wet   = mix * retG;
+                const int width   = track.hwInsert.numChannels == 1 ? 1 : 2;
+                const auto* srcL  = buf.getReadPointer (0);
+                const auto* srcR  = buf.getReadPointer (1);
+                auto* dstSendL    = sendBuf.getWritePointer (0);
+                auto* dstSendR    = sendBuf.getWritePointer (1);
+
+                if (width == 1)
+                {
+                    for (int i = 0; i < copySamples; ++i)
+                        dstSendL[i] = 0.5f * (srcL[i] + srcR[i]) * sendG;
+                    juce::FloatVectorOperations::clear (dstSendR, copySamples);
+                }
+                else
+                {
+                    for (int i = 0; i < copySamples; ++i)
+                    {
+                        dstSendL[i] = srcL[i] * sendG;
+                        dstSendR[i] = srcR[i] * sendG;
+                    }
+                }
+                hardwareSendActive[(size_t) t] = true;
+
+                auto* outL = buf.getWritePointer (0);
+                auto* outR = buf.getWritePointer (1);
+                const int inCh = track.hwInsert.inChannel;
+                const int availSamples = juce::jmin (numSamples,
+                                                     hardwareInputScratch.getNumSamples());
+                const bool hasInL = inCh < hardwareInputCapturedChannels
+                                 && inCh < hardwareInputScratch.getNumChannels();
+                const bool hasInR = width == 2
+                                 && (inCh + 1) < hardwareInputCapturedChannels
+                                 && (inCh + 1) < hardwareInputScratch.getNumChannels();
+                const float* retL = hasInL ? hardwareInputScratch.getReadPointer (inCh) : nullptr;
+                const float* retR = hasInR ? hardwareInputScratch.getReadPointer (inCh + 1) : retL;
+
+                for (int i = 0; i < availSamples; ++i)
+                {
+                    const float rL = retL != nullptr ? retL[i] : 0.0f;
+                    const float rR = retR != nullptr ? retR[i] : 0.0f;
+                    outL[i] = outL[i] * dry + rL * wet;
+                    outR[i] = outR[i] * dry + rR * wet;
+                }
+            }
+
             // Preserve the pre-fader tap before processing the node in place.
             // A delayed track needs this copy even without sends: the same delay
             // is applied to the pre-fader path so PFL and future sends remain in
@@ -2125,6 +2288,60 @@ namespace dishsoap
 
             const auto& track = state->tracks[(size_t) t];
             const auto& buf = trackBuffers[(size_t) t];
+
+            // Flush external hardware MIDI output serially on the main audio thread.
+            if (! offline)
+            {
+                if (auto* sink = externalMidiSink.load (std::memory_order_acquire))
+                {
+                    const double blockNowMs = juce::Time::getMillisecondCounterHiRes();
+                    const int relPort = externalMidiReleasePort[(size_t) t];
+                    if (relPort >= 0 && ! externalMidiReleaseScratch[(size_t) t].isEmpty())
+                    {
+                        const int relChan = externalMidiReleaseChannel[(size_t) t];
+                        for (const auto meta : externalMidiReleaseScratch[(size_t) t])
+                            sink->pushMessage (relPort, relChan, meta.getMessage(), blockNowMs);
+                        externalMidiReleaseScratch[(size_t) t].clear();
+                        externalMidiReleasePort[(size_t) t] = -1;
+                    }
+                    if (track.externalMidiPort >= 0 && ! externalMidiOutScratch[(size_t) t].isEmpty())
+                    {
+                        for (const auto meta : externalMidiOutScratch[(size_t) t])
+                        {
+                            const double eventTimeMs = blockNowMs
+                                + (sampleRate > 0.0
+                                       ? (double) meta.samplePosition * 1000.0 / sampleRate
+                                       : 0.0);
+                            sink->pushMessage (track.externalMidiPort, track.externalMidiChannel,
+                                               meta.getMessage(), eventTimeMs);
+                        }
+                        externalMidiOutScratch[(size_t) t].clear();
+                    }
+                }
+            }
+
+            // Sum active hardware audio insert sends into non-overlapping
+            // physical output channels of the device buffer.
+            if (! offline && deviceOutput != nullptr && hardwareSendActive[(size_t) t])
+            {
+                const auto& hw = track.hwInsert;
+                const int width = hw.numChannels == 1 ? 1 : 2;
+                const int devCh = deviceOutput->getNumChannels();
+                const int copySamples = juce::jmin (numSamples, deviceOutput->getNumSamples());
+                for (int c = 0; c < width; ++c)
+                {
+                    const int outCh = hw.outChannel + c;
+                    const bool overlapsMain = outCh >= mainOffset
+                                           && outCh < mainOffset + numChannels;
+                    const bool overlapsCue  = cueOutput != nullptr && cueOffset >= 0
+                                           && outCh >= cueOffset
+                                           && outCh < cueOffset + cueOutput->getNumChannels();
+                    if (outCh >= 0 && outCh < devCh && ! overlapsMain && ! overlapsCue)
+                        deviceOutput->addFrom (outCh, 0, hardwareSendScratch[(size_t) t],
+                                               c, 0, copySamples);
+                }
+                hardwareSendActive[(size_t) t] = false;
+            }
 
             // Plugin auxiliary buses are pre-fader outputs of their producer,
             // and therefore reach their dedicated mixer tracks before sends.
@@ -2509,6 +2726,8 @@ namespace dishsoap
             auto& clickTarget = metronomeToCue.load (std::memory_order_relaxed)
                                     && cueOutput != nullptr ? *cueOutput : buffer;
             renderMetronome (clickTarget, numSamples, playheadSamples, state);
+            processHardwarePing (deviceOutput, mainOffset, numChannels,
+                                 cueOutput, cueOffset, numSamples);
         }
 
         // Monitor section - the very last thing before the device, after every
@@ -2579,6 +2798,155 @@ namespace dishsoap
             // an hour" and "it is glitching constantly" look different.
             if (load > 1.0f)
                 overrunCount.fetch_add (1, std::memory_order_relaxed);
+        }
+    }
+
+    void PlaybackEngine::processHardwarePing (juce::AudioBuffer<float>* deviceOutput,
+                                              int mainOffset, int mainChannels,
+                                              const juce::AudioBuffer<float>* cueOutput,
+                                              int cueOffset, int numSamples) noexcept
+    {
+        if (hwPingCancelReq.exchange (false, std::memory_order_acq_rel))
+        {
+            hwPingActive = false;
+            hwPingEmitted = false;
+            hwPingDetectingPeak = false;
+        }
+
+        if (hwPingStartReq.exchange (false, std::memory_order_acq_rel))
+        {
+            hwPingOutCh = hwPingOutChA.load (std::memory_order_relaxed);
+            hwPingInCh  = hwPingInChA.load (std::memory_order_relaxed);
+            hwPingActive = true;
+            hwPingEmitted = false;
+            hwPingElapsed = 0;
+            hwPingDetectingPeak = false;
+            hwPingCandidateStart = 0;
+            hwPingCandidateSamples = 0;
+            hwPingCandidatePeak = 0.0f;
+            hwPingCandidateBuf.fill (0.0f);
+            hwPingMaxWindow = juce::jlimit (256, 48000,
+                                            (int) std::llround (sampleRate * 0.25));
+        }
+
+        if (! hwPingActive)
+            return;
+
+        auto finishFailed = [&] () noexcept
+        {
+            hwPingActive = false;
+            hwPingEmitted = false;
+            hwPingStateA.store ((int) HardwarePingResult::State::failed,
+                                std::memory_order_release);
+        };
+
+        auto finishCandidate = [&] () noexcept
+        {
+            int onsetOffset = 0;
+            const float halfPeak = 0.5f * hwPingCandidatePeak;
+            for (int k = 0; k < hwPingCandidateSamples; ++k)
+            {
+                if (hwPingCandidateBuf[(size_t) k] >= halfPeak)
+                {
+                    onsetOffset = k;
+                    break;
+                }
+            }
+            const int measured = juce::jmax (0, hwPingCandidateStart + onsetOffset);
+            hwPingLatencyA.store (measured, std::memory_order_relaxed);
+            hwPingPeakA.store (hwPingCandidatePeak, std::memory_order_relaxed);
+            hwPingStateA.store ((int) HardwarePingResult::State::complete,
+                                std::memory_order_release);
+            hwPingActive = false;
+            hwPingEmitted = false;
+        };
+
+        if (deviceOutput == nullptr || numSamples <= 0)
+        {
+            finishFailed();
+            return;
+        }
+
+        const int devCh = deviceOutput->getNumChannels();
+        const int devSamples = juce::jmin (numSamples, deviceOutput->getNumSamples());
+        const bool overlapsMain = hwPingOutCh >= mainOffset
+                               && hwPingOutCh < mainOffset + mainChannels;
+        const bool overlapsCue  = cueOutput != nullptr && cueOffset >= 0
+                               && hwPingOutCh >= cueOffset
+                               && hwPingOutCh < cueOffset + cueOutput->getNumChannels();
+        const bool validOut = hwPingOutCh >= 0 && hwPingOutCh < devCh
+                           && ! overlapsMain && ! overlapsCue;
+        const bool validIn  = hwPingInCh >= 0
+                           && hwPingInCh < hardwareInputScratch.getNumChannels();
+
+        if (! validOut || ! validIn)
+        {
+            finishFailed();
+            return;
+        }
+
+        // Keep the ping send channel isolated from track audio throughout the test.
+        deviceOutput->clear (hwPingOutCh, 0, devSamples);
+
+        if (! hwPingEmitted)
+        {
+            // DC-balanced 4-sample bipolar impulse (+0.5, +0.5, -0.5, -0.5).
+            static constexpr float pulse[4] = { 0.5f, 0.5f, -0.5f, -0.5f };
+            auto* outPtr = deviceOutput->getWritePointer (hwPingOutCh);
+            const int pulseLen = juce::jmin (4, devSamples);
+            for (int i = 0; i < pulseLen; ++i)
+                outPtr[i] = pulse[i];
+
+            hwPingEmitted = true;
+            hwPingElapsed = numSamples;
+            return;
+        }
+
+        // Scan this block's captured input channel for the returned impulse.
+        if (hwPingInCh < hardwareInputCapturedChannels)
+        {
+            const int inSamples = juce::jmin (numSamples,
+                                              hardwareInputScratch.getNumSamples());
+            const auto* inPtr = hardwareInputScratch.getReadPointer (hwPingInCh);
+            constexpr float detectThreshold = 0.04f;
+
+            for (int i = 0; i < inSamples; ++i)
+            {
+                const float mag = std::abs (inPtr[i]);
+                if (! hwPingDetectingPeak)
+                {
+                    if (mag >= detectThreshold)
+                    {
+                        hwPingDetectingPeak = true;
+                        hwPingCandidateStart = hwPingElapsed + i;
+                        hwPingCandidatePeak = mag;
+                        hwPingCandidateBuf[0] = mag;
+                        hwPingCandidateSamples = 1;
+                    }
+                }
+                else
+                {
+                    if (hwPingCandidateSamples < (int) hwPingCandidateBuf.size())
+                    {
+                        hwPingCandidateBuf[(size_t) hwPingCandidateSamples++] = mag;
+                        hwPingCandidatePeak = juce::jmax (hwPingCandidatePeak, mag);
+                    }
+                    if (hwPingCandidateSamples >= (int) hwPingCandidateBuf.size())
+                    {
+                        finishCandidate();
+                        return;
+                    }
+                }
+            }
+        }
+
+        hwPingElapsed += numSamples;
+        if (hwPingElapsed >= hwPingMaxWindow)
+        {
+            if (hwPingDetectingPeak && hwPingCandidateSamples > 0)
+                finishCandidate();
+            else
+                finishFailed();
         }
     }
 

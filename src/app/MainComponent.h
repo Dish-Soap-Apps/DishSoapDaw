@@ -20,7 +20,9 @@
 #include "io/MixExporter.h"
 #include "io/StemSelection.h"
 #include "io/MidiExport.h"
+#include "io/DawProject.h"
 #include "io/MidiClockOutput.h"
+#include "io/ExternalMidiOutput.h"
 #include "io/AbletonLinkSync.h"
 #include "engine/PlaybackEngine.h"
 #include "engine/ToneEngine.h"
@@ -441,6 +443,7 @@ namespace dishsoap
         void warnAboutMissingPlugins();
         void scheduleMissingPluginCheck();
         void openModulationDialog (juce::ValueTree track);
+        void openHardwareInsertDialog (juce::ValueTree track);
         void openMidiMappings();
         void openPluginEditor (const juce::String& nodeId);
         // The master's built-in EQ, Compressor or Limiter in a plug-in window.
@@ -526,6 +529,8 @@ namespace dishsoap
         void exportHardwareBounceInteractive (const HardwareBounceParams&,
                                               HardwareReturnOption);
         void exportMidiInteractive();
+        void importDawProjectInteractive();
+        void exportDawProjectInteractive();
         void exportStemsInteractive (const ExportParams&, bool addToQueue = false);
         void setStemExportTarget (int trackIndex, bool directTap);
         void flattenTrack (juce::ValueTree track);   // persistent reversible Freeze / Unfreeze
@@ -614,6 +619,7 @@ namespace dishsoap
 
         juce::MidiKeyboardState keyboardState;
         MidiClockOutput midiClockOutput;
+        ExternalMidiOutput externalMidiOutput;
         AbletonLinkSync abletonLink;
         enum class MidiSyncEventType : uint8_t
         {

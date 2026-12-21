@@ -11,19 +11,25 @@ namespace dishsoap
     {
         bool useLoopRegion = false;               // render just the loop region
         bool useSelection  = false;               // render just the selected clips' span
-        int  bitDepth  = 24;
+        int  bitDepth  = 24;                      // 16, 24, or (WAV only) 32 (float)
         bool flac      = false;
         bool ogg       = false;                   // lossy delivery (Vorbis)
+        bool aiff      = false;                   // uncompressed AIFF (16/24-bit)
+        bool mp3       = false;                   // optional MP3 via system lame/ffmpeg
+        int  mp3Kbps   = 320;                     // 192 or 320 kbps
         int  oggQuality = 8;                      // JUCE quality index, ~256 kbps
         // 16-bit only; harmless elsewhere. 0 off / 1 flat TPDF / 2 noise-shaped.
         int  dither    = 1;
-        bool normalize = false;                   // mix only: -1 dBTP normalize
+        bool normalize = false;                   // legacy bool: true -> -1 dBTP normalize
+        NormalizeMode normalizeMode = NormalizeMode::off;
+        double targetLufs = -14.0;                // BS.1770 target when normalizeMode == lufs
+        double truePeakCeilingDb = -1.0;          // peak ceiling for both truePeak and lufs modes
         TailMode tail  = TailMode::autoDetect;    // let decays ring out by default
         double outRate = 0.0;                     // 0 = the device rate (no conversion)
         // A second file written from the SAME render, beside the first: 0 none,
-        // 1 Ogg, 2 FLAC, 3 WAV 16-bit. Rendering is the expensive half of an
-        // export, so a lossless master plus a sendable copy should cost one
-        // render, not two - which is the version of "batch export" a person
+        // 1 Ogg, 2 FLAC, 3 WAV 16-bit, 4 MP3 320 kbps. Rendering is the expensive
+        // half of an export, so a lossless master plus a sendable copy should cost
+        // one render, not two - which is the version of "batch export" a person
         // working alone actually wants.
         int companion = 0;
         // Final-mix delivery tags. Stem tasks intentionally leave this empty:
@@ -33,7 +39,66 @@ namespace dishsoap
         int stemGroup = 0;
         // Tokens: {project}, {track}, {index}, {kind}.
         juce::String stemNameTemplate { "{index} {track}" };
+
+        NormalizeMode effectiveNormalizeMode() const noexcept
+        {
+            return normalizeMode != NormalizeMode::off
+                ? normalizeMode
+                : (normalize ? NormalizeMode::truePeak : NormalizeMode::off);
+        }
     };
+
+    inline const char* exportFileExtension (const ExportParams& params) noexcept
+    {
+        if (params.mp3)  return ".mp3";
+        if (params.ogg)  return ".ogg";
+        if (params.flac) return ".flac";
+        if (params.aiff) return ".aiff";
+        return ".wav";
+    }
+
+    inline const char* exportFileFilter (const ExportParams& params) noexcept
+    {
+        if (params.mp3)  return "*.mp3";
+        if (params.ogg)  return "*.ogg";
+        if (params.flac) return "*.flac";
+        if (params.aiff) return "*.aiff";
+        return "*.wav";
+    }
+
+    inline juce::String exportFormatLabel (const ExportParams& params)
+    {
+        if (params.mp3)  return "MP3 (" + juce::String (params.mp3Kbps) + " kbps)";
+        if (params.ogg)  return "Ogg Vorbis";
+        if (params.flac) return juce::String (params.bitDepth == 16 ? 16 : 24) + "-bit FLAC";
+        if (params.aiff) return juce::String (params.bitDepth == 16 ? 16 : 24) + "-bit AIFF";
+        if (params.bitDepth == 32) return "32-bit float WAV";
+        return juce::String (params.bitDepth == 16 ? 16 : 24) + "-bit WAV";
+    }
+
+    inline bool writeExportBuffer (const juce::AudioBuffer<float>& buffer, double rate,
+                                   const juce::File& file, const ExportParams& params)
+    {
+        if (params.mp3)  return writeMp3  (buffer, rate, file, params.mp3Kbps, params.metadata);
+        if (params.ogg)  return writeOgg  (buffer, rate, file, params.oggQuality, params.metadata);
+        if (params.flac) return writeFlac (buffer, rate, file, params.bitDepth, params.metadata, params.dither);
+        if (params.aiff) return writeAiff (buffer, rate, file, params.bitDepth, params.dither, params.metadata);
+        return writeWav (buffer, rate, file, params.bitDepth, params.dither, params.metadata);
+    }
+
+    inline bool writeCompanionBuffer (const juce::AudioBuffer<float>& buffer, double rate,
+                                      const juce::File& file, int companion, int dither,
+                                      const DeliveryMetadata& metadata)
+    {
+        switch (companion)
+        {
+            case 1:  return writeOgg  (buffer, rate, file, 6, metadata);
+            case 2:  return writeFlac (buffer, rate, file, 24, metadata, dither);
+            case 3:  return writeWav  (buffer, rate, file, 16, dither, metadata);
+            case 4:  return writeMp3  (buffer, rate, file, 320, metadata);
+            default: return false;
+        }
+    }
 
     inline juce::String formatStemName (juce::String pattern,
                                         const juce::String& project,
@@ -64,6 +129,7 @@ namespace dishsoap
             case 2:  candidate = main.withFileExtension (".flac"); break;
             case 3:  candidate = main.getSiblingFile (main.getFileNameWithoutExtension()
                                                      + " (16-bit).wav"); break;
+            case 4:  candidate = main.withFileExtension (".mp3"); break;
             default: return {};
         }
         if (candidate.getFullPathName().equalsIgnoreCase (main.getFullPathName()))
@@ -87,13 +153,40 @@ namespace dishsoap
                       double startSeconds = 0.0, TailMode tailMode = TailMode::fixedThree,
                       double targetRate = 0.0, bool asOgg = false, int oggQ = 8,
                       int useDither = 1, int companionFormat = 0,
-                      DeliveryMetadata deliveryMetadata = {})
+                      DeliveryMetadata deliveryMetadata = {},
+                      bool asAiff = false, bool asMp3 = false, int mp3Rate = 320,
+                      NormalizeMode normMode = NormalizeMode::off,
+                      double lufsTarget = -14.0, double ceilingDb = -1.0)
             : ThreadWithProgressWindow (juce::String::fromUTF8 ("Exporting mix…"), true, true),
               engine (eng), sampleRate (rate), blockSize (block),
-              length (lengthSeconds), outFile (std::move (file)), norm (normalize), bitDepth (bits),
-              flac (asFlac), start (startSeconds), tail (tailMode), outRate (targetRate),
-              ogg (asOgg), oggQuality (oggQ), dither (useDither), companion (companionFormat),
-              metadata (std::move (deliveryMetadata))
+              length (lengthSeconds), outFile (std::move (file)),
+              start (startSeconds)
+        {
+            params.normalize = normalize;
+            params.normalizeMode = normMode;
+            params.targetLufs = lufsTarget;
+            params.truePeakCeilingDb = ceilingDb;
+            params.bitDepth = bits;
+            params.flac = asFlac;
+            params.ogg = asOgg;
+            params.aiff = asAiff;
+            params.mp3 = asMp3;
+            params.mp3Kbps = mp3Rate;
+            params.oggQuality = oggQ;
+            params.dither = useDither;
+            params.tail = tailMode;
+            params.outRate = targetRate;
+            params.companion = companionFormat;
+            params.metadata = std::move (deliveryMetadata);
+        }
+
+        MixExportJob (PlaybackEngine& eng, double rate, int block,
+                      double lengthSeconds, juce::File file,
+                      const ExportParams& exportParams, double startSeconds = 0.0)
+            : ThreadWithProgressWindow (juce::String::fromUTF8 ("Exporting mix…"), true, true),
+              engine (eng), sampleRate (rate), blockSize (block),
+              length (lengthSeconds), outFile (std::move (file)),
+              start (startSeconds), params (exportParams)
         {}
 
         void run() override
@@ -102,24 +195,25 @@ namespace dishsoap
             // flag the caller set, so we don't fight it for the engine.
             juce::Thread::sleep (100);
 
-            auto mix = renderProject (engine, sampleRate, blockSize, length, norm,
+            auto mix = renderProject (engine, sampleRate, blockSize, length,
+                params.normalize,
                 [this] (double p) { setProgress (p); return ! threadShouldExit(); },
-                start, tail, &tailLimited);
+                start, params.tail, &tailLimited,
+                params.effectiveNormalizeMode(), params.targetLufs, params.truePeakCeilingDb);
 
             if (threadShouldExit()) { cancelled = true; return; }
             if (engine.didOfflineRenderFail()) { failed = true; return; }
 
             truePeak = truePeakDb (mix);   // report so the user can spot clipping
+            integratedLufs = integratedLoudnessDb (mix, sampleRate);
 
-            // Convert AFTER measuring true peak: the peak the user is warned
-            // about should be the mix's, not an artefact of the conversion.
-            const double writeRate = outRate > 0.0 ? outRate : sampleRate;
+            // Convert AFTER measuring true peak & loudness: the levels the user
+            // sees should be the mix's, not an artefact of the conversion.
+            const double writeRate = params.outRate > 0.0 ? params.outRate : sampleRate;
             if (std::abs (writeRate - sampleRate) > 0.5)
                 mix = resampleBuffer (mix, sampleRate, writeRate);
 
-            if (! (ogg  ? writeOgg  (mix, writeRate, outFile, oggQuality, metadata)
-                 : flac ? writeFlac (mix, writeRate, outFile, bitDepth, metadata, dither)
-                        : writeWav  (mix, writeRate, outFile, bitDepth, dither, metadata)))
+            if (! writeExportBuffer (mix, writeRate, outFile, params))
             {
                 failed = true;
                 return;
@@ -128,13 +222,12 @@ namespace dishsoap
             // Companion copy from the same buffer. A failure here does not fail
             // the export: the master is already on disk, and losing it because
             // the extra copy could not be written would be the wrong trade.
-            if (companion > 0)
+            if (params.companion > 0)
             {
-                companionFile = companionFileFor (outFile, companion);
-                const bool ok = companion == 1 ? writeOgg  (mix, writeRate, companionFile, 6, metadata)
-                              : companion == 2 ? writeFlac (mix, writeRate, companionFile, 24, metadata)
-                                               : writeWav  (mix, writeRate, companionFile, 16, dither, metadata);
-                if (! ok) companionFile = juce::File();
+                companionFile = companionFileFor (outFile, params.companion);
+                if (! writeCompanionBuffer (mix, writeRate, companionFile,
+                                            params.companion, params.dither, params.metadata))
+                    companionFile = juce::File();
             }
         }
 
@@ -143,6 +236,7 @@ namespace dishsoap
         juce::File getFile() const { return outFile; }
         juce::File getCompanionFile() const { return companionFile; }
         double getTruePeakDb() const { return truePeak; }
+        double getIntegratedLufs() const { return integratedLufs; }
         // The automatic tail was still sounding at its 30 s limit.
         bool didTailReachLimit() const { return tailLimited; }
 
@@ -152,20 +246,12 @@ namespace dishsoap
         int    blockSize;
         double length;
         juce::File outFile;
-        bool   norm;
         bool   tailLimited = false;
-        int    bitDepth;
-        bool   flac;
-        double start;
-        TailMode tail;
-        double outRate = 0.0;   // requested delivery rate; 0 = the device's
-        bool ogg = false;
-        int  oggQuality = 8;
-        int  dither = 1;
-        int  companion = 0;
-        DeliveryMetadata metadata;
+        double start = 0.0;
+        ExportParams params;
         juce::File companionFile;
         double truePeak = -300.0;
+        double integratedLufs = -std::numeric_limits<double>::infinity();
         bool   cancelled = false, failed = false;
     };
 
@@ -489,13 +575,24 @@ namespace dishsoap
                        std::function<void (int /*track, -1 = all*/, bool /*direct tap*/)> rebuildForSolo,
                        double startSeconds = 0.0, TailMode tailMode = TailMode::fixedThree,
                        int bits = 24, bool asFlac = false, double targetRate = 0.0,
-                       bool asOgg = false, int oggQ = 8, int useDither = 1)
+                       bool asOgg = false, int oggQ = 8, int useDither = 1,
+                       bool asAiff = false, bool asMp3 = false, int mp3Rate = 320)
             : ThreadWithProgressWindow (juce::String::fromUTF8 ("Exporting stems…"), true, true),
               engine (eng), sampleRate (rate), blockSize (block), length (lengthSeconds),
               stems (std::move (stemsToRender)), rebuild (std::move (rebuildForSolo)),
-              start (startSeconds), tail (tailMode), bitDepth (bits), flac (asFlac),
-              outRate (targetRate), ogg (asOgg), oggQuality (oggQ), dither (useDither)
-        {}
+              start (startSeconds)
+        {
+            params.tail = tailMode;
+            params.bitDepth = bits;
+            params.flac = asFlac;
+            params.outRate = targetRate;
+            params.ogg = asOgg;
+            params.oggQuality = oggQ;
+            params.dither = useDither;
+            params.aiff = asAiff;
+            params.mp3 = asMp3;
+            params.mp3Kbps = mp3Rate;
+        }
 
         void run() override
         {
@@ -516,18 +613,16 @@ namespace dishsoap
 
                 auto mix = renderProject (engine, sampleRate, blockSize, length, false,
                     [this, i, n] (double p) { setProgress ((i + p) / n); return ! threadShouldExit(); },
-                    start, tail);
+                    start, params.tail);
 
                 if (threadShouldExit()) break;
                 if (engine.didOfflineRenderFail()) { failed = true; break; }
                 if (leaveOutStem (stems[(size_t) i].onlyIfAudible, mix, stems[(size_t) i].file))
                     continue;
-                const double writeRate = outRate > 0.0 ? outRate : sampleRate;
+                const double writeRate = params.outRate > 0.0 ? params.outRate : sampleRate;
                 if (std::abs (writeRate - sampleRate) > 0.5)
                     mix = resampleBuffer (mix, sampleRate, writeRate);
-                if (! (ogg  ? writeOgg  (mix, writeRate, stems[(size_t) i].file, oggQuality)
-                     : flac ? writeFlac (mix, writeRate, stems[(size_t) i].file, bitDepth, {}, dither)
-                            : writeWav  (mix, writeRate, stems[(size_t) i].file, bitDepth, dither)))
+                if (! writeExportBuffer (mix, writeRate, stems[(size_t) i].file, params))
                     failed = true;
                 else
                     ++written;
@@ -553,14 +648,8 @@ namespace dishsoap
         int    written = 0;
         std::vector<Stem> stems;
         std::function<void (int, bool)> rebuild;
-        double start;
-        TailMode tail;
-        int  bitDepth;
-        bool flac;
-        double outRate = 0.0;
-        bool ogg = false;
-        int oggQuality = 8;
-        int dither = 1;
+        double start = 0.0;
+        ExportParams params;
         bool failed = false;
     };
 
@@ -623,6 +712,7 @@ namespace dishsoap
         bool completed = false;
         bool failed = false;
         double truePeakDb = -300.0;
+        double integratedLufs = -std::numeric_limits<double>::infinity();
         int stemsWritten = 0;
         juce::File companionFile;
     };
@@ -678,7 +768,9 @@ namespace dishsoap
                         {
                             setProgress ((completedPasses + p) / totalPasses);
                             return ! threadShouldExit();
-                        }, task.startSeconds, task.params.tail);
+                        }, task.startSeconds, task.params.tail, nullptr,
+                        task.params.effectiveNormalizeMode(),
+                        task.params.targetLufs, task.params.truePeakCeilingDb);
 
                     if (threadShouldExit())
                         break;
@@ -693,6 +785,7 @@ namespace dishsoap
                     if (! taskCompleted)
                     {
                         result.truePeakDb = truePeakDb (mix);
+                        result.integratedLufs = integratedLoudnessDb (mix, sampleRate);
                         const double writeRate = task.params.outRate > 0.0
                                                    ? task.params.outRate : sampleRate;
                         if (std::abs (writeRate - sampleRate) > 0.5)
@@ -704,15 +797,9 @@ namespace dishsoap
                         {
                             result.companionFile = companionFileFor (
                                 task.destination, task.params.companion);
-                            const bool ok = task.params.companion == 1
-                                ? writeOgg (mix, writeRate, result.companionFile, 6,
-                                            task.params.metadata)
-                                : task.params.companion == 2
-                                    ? writeFlac (mix, writeRate, result.companionFile, 24,
-                                                 task.params.metadata)
-                                    : writeWav (mix, writeRate, result.companionFile, 16,
-                                                task.params.dither, task.params.metadata);
-                            if (! ok)
+                            if (! writeCompanionBuffer (mix, writeRate, result.companionFile,
+                                                        task.params.companion, task.params.dither,
+                                                        task.params.metadata))
                                 result.companionFile = juce::File();
                         }
                         ++completedPasses;
@@ -794,12 +881,7 @@ namespace dishsoap
         static bool writeBuffer (const juce::AudioBuffer<float>& buffer, double rate,
                                  const juce::File& file, const ExportParams& params)
         {
-            return params.ogg ? writeOgg (buffer, rate, file, params.oggQuality,
-                                          params.metadata)
-                 : params.flac ? writeFlac (buffer, rate, file, params.bitDepth,
-                                            params.metadata, params.dither)
-                               : writeWav (buffer, rate, file, params.bitDepth,
-                                           params.dither, params.metadata);
+            return writeExportBuffer (buffer, rate, file, params);
         }
 
         bool requestRebuild (int track, bool directTap)

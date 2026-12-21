@@ -1,5 +1,6 @@
 #include "AgentAnalysis.h"
 #include "AgentProtocol.h"
+#include "io/Loudness.h"
 #include "io/TruePeak.h"
 
 #include <juce_dsp/juce_dsp.h>
@@ -12,61 +13,6 @@ namespace dishsoap::agent
 {
     namespace
     {
-        constexpr double pi = 3.14159265358979323846;
-
-        // A direct-form-I biquad in double precision (loudness sums are long).
-        struct Biquad
-        {
-            double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-            double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-
-            double process (double x) noexcept
-            {
-                const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-                x2 = x1; x1 = x;
-                y2 = y1; y1 = y;
-                return y;
-            }
-        };
-
-        // BS.1770 K-weighting at any sample rate: the published 48 kHz
-        // stages re-derived from their analogue prototypes (high shelf
-        // +4 dB @ ~1.68 kHz, then the RLB high-pass @ ~38 Hz).
-        std::array<Biquad, 2> kWeighting (double sampleRate)
-        {
-            std::array<Biquad, 2> stages;
-            {
-                const double f0 = 1681.974450955533, gainDb = 3.999843853973347,
-                             q = 0.7071752369554196;
-                const double k = std::tan (pi * f0 / sampleRate);
-                const double vh = std::pow (10.0, gainDb / 20.0);
-                const double vb = std::pow (vh, 0.4996667741545416);
-                const double a0 = 1.0 + k / q + k * k;
-                auto& s = stages[0];
-                s.b0 = (vh + vb * k / q + k * k) / a0;
-                s.b1 = 2.0 * (k * k - vh) / a0;
-                s.b2 = (vh - vb * k / q + k * k) / a0;
-                s.a1 = 2.0 * (k * k - 1.0) / a0;
-                s.a2 = (1.0 - k / q + k * k) / a0;
-            }
-            {
-                const double f0 = 38.13547087602444, q = 0.5003270373238773;
-                const double k = std::tan (pi * f0 / sampleRate);
-                const double a0 = 1.0 + k / q + k * k;
-                auto& s = stages[1];
-                s.b0 = 1.0; s.b1 = -2.0; s.b2 = 1.0;
-                s.a1 = 2.0 * (k * k - 1.0) / a0;
-                s.a2 = (1.0 - k / q + k * k) / a0;
-            }
-            return stages;
-        }
-
-        double energyToLufs (double energy) noexcept
-        {
-            return energy > 0.0 ? -0.691 + 10.0 * std::log10 (energy)
-                                : -std::numeric_limits<double>::infinity();
-        }
-
         double toDb (double meanSquare) noexcept
         {
             return meanSquare > 1.0e-10 ? 10.0 * std::log10 (meanSquare) : -100.0;
@@ -76,68 +22,7 @@ namespace dishsoap::agent
     double integratedLoudness (const juce::AudioBuffer<float>& audio, double sampleRate,
                                double* maxShortTermLufs)
     {
-        const double negInf = -std::numeric_limits<double>::infinity();
-        if (maxShortTermLufs != nullptr) *maxShortTermLufs = negInf;
-
-        const int channels = juce::jmin (2, audio.getNumChannels());
-        const int subBlock = (int) std::lround (sampleRate * 0.1);   // 100 ms
-        if (channels <= 0 || subBlock <= 0 || sampleRate <= 0.0)
-            return negInf;
-        const int subBlocks = audio.getNumSamples() / subBlock;
-
-        // Energy of each 100 ms sub-block, summed over channels (G = 1 for L/R).
-        std::vector<double> energy ((size_t) subBlocks, 0.0);
-        for (int ch = 0; ch < channels; ++ch)
-        {
-            auto filters = kWeighting (sampleRate);
-            const float* data = audio.getReadPointer (ch);
-            for (int b = 0; b < subBlocks; ++b)
-            {
-                double sum = 0.0;
-                for (int i = b * subBlock, end = i + subBlock; i < end; ++i)
-                {
-                    const double y = filters[1].process (filters[0].process (data[i]));
-                    sum += y * y;
-                }
-                energy[(size_t) b] += sum / subBlock;
-            }
-        }
-
-        auto windowEnergy = [&energy] (int first, int count)
-        {
-            double sum = 0.0;
-            for (int i = first; i < first + count; ++i)
-                sum += energy[(size_t) i];
-            return sum / count;
-        };
-
-        if (maxShortTermLufs != nullptr)
-        {
-            double loudest = 0.0;
-            for (int first = 0; first + 30 <= subBlocks; ++first)
-                loudest = std::max (loudest, windowEnergy (first, 30));
-            *maxShortTermLufs = energyToLufs (loudest);
-        }
-
-        // 400 ms gating blocks, one every 100 ms.
-        std::vector<double> blocks;
-        for (int first = 0; first + 4 <= subBlocks; ++first)
-            blocks.push_back (windowEnergy (first, 4));
-
-        const double absoluteGate = std::pow (10.0, (-70.0 + 0.691) / 10.0);
-        double sum = 0.0;
-        int count = 0;
-        for (double z : blocks)
-            if (z > absoluteGate) { sum += z; ++count; }
-        if (count == 0)
-            return negInf;
-
-        const double relativeGate = std::pow (10.0, (energyToLufs (sum / count) - 10.0 + 0.691) / 10.0);
-        double gatedSum = 0.0;
-        int gatedCount = 0;
-        for (double z : blocks)
-            if (z > absoluteGate && z > relativeGate) { gatedSum += z; ++gatedCount; }
-        return gatedCount > 0 ? energyToLufs (gatedSum / gatedCount) : negInf;
+        return dishsoap::integratedLoudnessDb (audio, sampleRate, maxShortTermLufs);
     }
 
     MixAnalysis analyseMix (const juce::AudioBuffer<float>& audio, double sampleRate)

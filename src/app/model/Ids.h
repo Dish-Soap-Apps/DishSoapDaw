@@ -117,6 +117,24 @@ namespace dishsoap::ids
     DISHSOAP_DECLARE_ID (folderRef)       // visual-only parent folder; never changes audio routing
     DISHSOAP_DECLARE_ID (autoMode)        // "off"|"read"|"touch"|"latch"|"write"|"trim"; absent = read
     DISHSOAP_DECLARE_ID (pfl)             // pre-fade listen (checks the source, not the balance)
+    DISHSOAP_DECLARE_ID (midiOutDevice)      // external hardware MIDI output identifier; absent = none
+    DISHSOAP_DECLARE_ID (midiOutChannel)     // 0 = keep note channel, 1..16 = force channel
+    DISHSOAP_DECLARE_ID (hwInsertOn)         // hardware audio insert enabled (bool)
+    DISHSOAP_DECLARE_ID (hwInsertOutChannel) // zero-based physical first send output channel (-1 = none)
+    DISHSOAP_DECLARE_ID (hwInsertInChannel)  // zero-based physical first return input channel (-1 = none)
+    DISHSOAP_DECLARE_ID (hwInsertChannels)   // 1 = mono, 2 = stereo (default 2)
+    DISHSOAP_DECLARE_ID (hwInsertSendDb)     // hardware send trim in dB (-24..+12)
+    DISHSOAP_DECLARE_ID (hwInsertReturnDb)   // hardware return trim in dB (-24..+12)
+    DISHSOAP_DECLARE_ID (hwInsertMix)        // hardware wet/dry mix (0..1, default 1)
+    DISHSOAP_DECLARE_ID (hwInsertLatency)    // round-trip hardware compensation latency in samples
+
+    // Phase-locked multi-track edit & comp groups: Project > EditGroups > EditGroup
+    DISHSOAP_DECLARE_ID (EditGroups)
+    DISHSOAP_DECLARE_ID (EditGroup)
+    DISHSOAP_DECLARE_ID (editGroupRef)       // Track property: id of EditGroup; absent = ungrouped
+    DISHSOAP_DECLARE_ID (phaseLock)          // EditGroup: bool (default true) - sample-accurate alignment
+    DISHSOAP_DECLARE_ID (linkEdit)           // EditGroup: bool (default true) - split/trim/move/delete/warp
+    DISHSOAP_DECLARE_ID (linkComp)           // EditGroup: bool (default true) - quick-swipe comping & takes
 
     // Sends:  Track > Sends > Send
     DISHSOAP_DECLARE_ID (Sends)

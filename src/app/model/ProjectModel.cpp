@@ -3829,6 +3829,122 @@ namespace dishsoap
         return track[ids::recordSource].toString();
     }
 
+    void ProjectModel::setTrackMidiOutput (ValueTree track, const juce::String& deviceIdentifier,
+                                           int channel)
+    {
+        if (! track.isValid() || track[ids::kind].toString() != "midi")
+            return;
+
+        if (deviceIdentifier.isEmpty())
+        {
+            track.removeProperty (ids::midiOutDevice, &undo);
+            track.removeProperty (ids::midiOutChannel, &undo);
+            return;
+        }
+
+        const int clampedChannel = juce::jlimit (0, 16, channel);
+        track.setProperty (ids::midiOutDevice, deviceIdentifier, &undo);
+        if (clampedChannel == 0)
+            track.removeProperty (ids::midiOutChannel, &undo);
+        else
+            track.setProperty (ids::midiOutChannel, clampedChannel, &undo);
+    }
+
+    juce::String ProjectModel::getTrackMidiOutDevice (const ValueTree& track)
+    {
+        if (! track.isValid() || track[ids::kind].toString() != "midi")
+            return {};
+        return track[ids::midiOutDevice].toString();
+    }
+
+    int ProjectModel::getTrackMidiOutChannel (const ValueTree& track)
+    {
+        if (! track.isValid() || track[ids::kind].toString() != "midi")
+            return 0;
+        return juce::jlimit (0, 16, (int) track.getProperty (ids::midiOutChannel, 0));
+    }
+
+    void ProjectModel::setTrackHardwareInsert (ValueTree track, const HardwareInsertConfig& config)
+    {
+        if (! track.isValid())
+            return;
+        const auto kind = track[ids::kind].toString();
+        if (kind == "vca" || kind == "folder")
+            return;
+
+        const int width = config.numChannels == 1 ? 1 : 2;
+        const int maxFirst = maxTrackInputChannels - width;
+        const int outCh = config.outChannel < 0 ? -1 : juce::jlimit (0, maxFirst, config.outChannel);
+        const int inCh  = config.inChannel  < 0 ? -1 : juce::jlimit (0, maxFirst, config.inChannel);
+        const float sendDb   = juce::jlimit (-24.0f, 12.0f, config.sendDb);
+        const float returnDb = juce::jlimit (-24.0f, 12.0f, config.returnDb);
+        const float mix      = juce::jlimit (0.0f, 1.0f, config.mix);
+        const int latency    = juce::jlimit (0, maxHardwareInsertLatencySamples, config.latencySamples);
+        const bool enabled   = config.enabled && outCh >= 0 && inCh >= 0;
+
+        if (! enabled && outCh < 0 && inCh < 0 && latency == 0
+            && std::abs (sendDb) < 1.0e-5f && std::abs (returnDb) < 1.0e-5f
+            && std::abs (mix - 1.0f) < 1.0e-5f && width == 2)
+        {
+            track.removeProperty (ids::hwInsertOn, &undo);
+            track.removeProperty (ids::hwInsertOutChannel, &undo);
+            track.removeProperty (ids::hwInsertInChannel, &undo);
+            track.removeProperty (ids::hwInsertChannels, &undo);
+            track.removeProperty (ids::hwInsertSendDb, &undo);
+            track.removeProperty (ids::hwInsertReturnDb, &undo);
+            track.removeProperty (ids::hwInsertMix, &undo);
+            track.removeProperty (ids::hwInsertLatency, &undo);
+            return;
+        }
+
+        track.setProperty (ids::hwInsertOn, enabled, &undo);
+        track.setProperty (ids::hwInsertOutChannel, outCh, &undo);
+        track.setProperty (ids::hwInsertInChannel, inCh, &undo);
+        track.setProperty (ids::hwInsertChannels, width, &undo);
+        track.setProperty (ids::hwInsertSendDb, sendDb, &undo);
+        track.setProperty (ids::hwInsertReturnDb, returnDb, &undo);
+        track.setProperty (ids::hwInsertMix, mix, &undo);
+        track.setProperty (ids::hwInsertLatency, latency, &undo);
+    }
+
+    void ProjectModel::setTrackHardwareInsertEnabled (ValueTree track, bool enabled)
+    {
+        auto cfg = getTrackHardwareInsert (track);
+        cfg.enabled = enabled;
+        setTrackHardwareInsert (track, cfg);
+    }
+
+    void ProjectModel::setTrackHardwareInsertLatency (ValueTree track, int latencySamples)
+    {
+        auto cfg = getTrackHardwareInsert (track);
+        cfg.latencySamples = latencySamples;
+        setTrackHardwareInsert (track, cfg);
+    }
+
+    ProjectModel::HardwareInsertConfig ProjectModel::getTrackHardwareInsert (const ValueTree& track)
+    {
+        HardwareInsertConfig cfg;
+        if (! track.isValid())
+            return cfg;
+        const auto kind = track[ids::kind].toString();
+        if (kind == "vca" || kind == "folder")
+            return cfg;
+
+        cfg.numChannels = (int) track.getProperty (ids::hwInsertChannels, 2) == 1 ? 1 : 2;
+        const int maxFirst = maxTrackInputChannels - cfg.numChannels;
+        const int rawOut = (int) track.getProperty (ids::hwInsertOutChannel, -1);
+        const int rawIn  = (int) track.getProperty (ids::hwInsertInChannel, -1);
+        cfg.outChannel = rawOut < 0 ? -1 : juce::jlimit (0, maxFirst, rawOut);
+        cfg.inChannel  = rawIn  < 0 ? -1 : juce::jlimit (0, maxFirst, rawIn);
+        cfg.sendDb     = juce::jlimit (-24.0f, 12.0f, (float) track.getProperty (ids::hwInsertSendDb, 0.0f));
+        cfg.returnDb   = juce::jlimit (-24.0f, 12.0f, (float) track.getProperty (ids::hwInsertReturnDb, 0.0f));
+        cfg.mix        = juce::jlimit (0.0f, 1.0f, (float) track.getProperty (ids::hwInsertMix, 1.0f));
+        cfg.latencySamples = juce::jlimit (0, maxHardwareInsertLatencySamples,
+                                           (int) track.getProperty (ids::hwInsertLatency, 0));
+        cfg.enabled    = (bool) track.getProperty (ids::hwInsertOn, false) && cfg.isConfigured();
+        return cfg;
+    }
+
     void ProjectModel::setTrackColour (ValueTree track, juce::uint32 argb)
     {
         track.setProperty (ids::colour, (int) argb, &undo);
@@ -5465,6 +5581,428 @@ namespace dishsoap
                 sources().removeChild (source, &undo);
     }
 
+    juce::Array<juce::ValueTree> ProjectModel::removeClipWithEditGroup (ValueTree clip)
+    {
+        juce::Array<juce::ValueTree> affectedTracks;
+        if (! clip.isValid())
+            return affectedTracks;
+
+        const auto peers = findEditGroupPeerClips (clip);
+        for (const auto& peer : peers)
+        {
+            if (! peer.isValid())
+                continue;
+            auto tr = peer.getParent().getParent();
+            if (tr.isValid() && ! affectedTracks.contains (tr))
+                affectedTracks.add (tr);
+            removeClip (peer);
+        }
+        return affectedTracks;
+    }
+
+    // ── Phase-locked multi-track edit & comp groups ───────────────────────────
+    ValueTree ProjectModel::editGroups() const
+    {
+        auto result = state.getChildWithName (ids::EditGroups);
+        if (! result.isValid())
+        {
+            result = ValueTree (ids::EditGroups);
+            const_cast<ValueTree&> (state).appendChild (result, nullptr);
+        }
+        return result;
+    }
+
+    ValueTree ProjectModel::addEditGroup (const juce::String& requestedName,
+                                          bool phaseLock,
+                                          bool linkEdit,
+                                          bool linkComp)
+    {
+        auto parent = editGroups();
+        auto base = requestedName.trim();
+        if (base.isEmpty())
+            base = "Group " + juce::String (parent.getNumChildren() + 1);
+
+        auto unique = base;
+        for (int suffix = 2;; ++suffix)
+        {
+            bool exists = false;
+            for (const auto item : parent)
+                exists = exists || item[ids::name].toString() == unique;
+            if (! exists)
+                break;
+            unique = base + " " + juce::String (suffix);
+        }
+
+        beginUndoStep ("Add edit group");
+        ValueTree group (ids::EditGroup);
+        group.setProperty (ids::id, newId(), nullptr);
+        group.setProperty (ids::name, unique, nullptr);
+        group.setProperty (ids::enabled, true, nullptr);
+        group.setProperty (ids::phaseLock, phaseLock, nullptr);
+        group.setProperty (ids::linkEdit, linkEdit, nullptr);
+        group.setProperty (ids::linkComp, linkComp, nullptr);
+        parent.appendChild (group, &undo);
+        return group;
+    }
+
+    void ProjectModel::removeEditGroup (ValueTree group)
+    {
+        if (! group.hasType (ids::EditGroup))
+            return;
+        const auto gid = group[ids::id].toString();
+        beginUndoStep ("Delete edit group");
+        for (auto tr : tracks())
+            if (tr[ids::editGroupRef].toString() == gid)
+                tr.removeProperty (ids::editGroupRef, &undo);
+        group.getParent().removeChild (group, &undo);
+    }
+
+    void ProjectModel::setEditGroupName (ValueTree group, const juce::String& name)
+    {
+        if (! group.hasType (ids::EditGroup)) return;
+        const auto trimmed = name.trim();
+        if (trimmed.isEmpty()) return;
+        group.setProperty (ids::name, trimmed, &undo);
+    }
+
+    void ProjectModel::setEditGroupEnabled (ValueTree group, bool enabled)
+    {
+        if (group.hasType (ids::EditGroup))
+            group.setProperty (ids::enabled, enabled, &undo);
+    }
+
+    void ProjectModel::setEditGroupPhaseLock (ValueTree group, bool phaseLock)
+    {
+        if (group.hasType (ids::EditGroup))
+            group.setProperty (ids::phaseLock, phaseLock, &undo);
+    }
+
+    void ProjectModel::setEditGroupLinkEdit (ValueTree group, bool linkEdit)
+    {
+        if (group.hasType (ids::EditGroup))
+            group.setProperty (ids::linkEdit, linkEdit, &undo);
+    }
+
+    void ProjectModel::setEditGroupLinkComp (ValueTree group, bool linkComp)
+    {
+        if (group.hasType (ids::EditGroup))
+            group.setProperty (ids::linkComp, linkComp, &undo);
+    }
+
+    ValueTree ProjectModel::getEditGroupById (const juce::String& groupId) const
+    {
+        if (groupId.isEmpty())
+            return {};
+        const auto container = state.getChildWithName (ids::EditGroups);
+        if (! container.isValid())
+            return {};
+        for (const auto group : container)
+            if (group[ids::id].toString() == groupId)
+                return group;
+        return {};
+    }
+
+    bool ProjectModel::isEditGroupEnabled (const ValueTree& group)
+    {
+        return group.hasType (ids::EditGroup) && (bool) group.getProperty (ids::enabled, true);
+    }
+
+    bool ProjectModel::isEditGroupPhaseLocked (const ValueTree& group)
+    {
+        return group.hasType (ids::EditGroup) && (bool) group.getProperty (ids::phaseLock, true);
+    }
+
+    bool ProjectModel::isEditGroupEditLinked (const ValueTree& group)
+    {
+        return group.hasType (ids::EditGroup) && (bool) group.getProperty (ids::linkEdit, true);
+    }
+
+    bool ProjectModel::isEditGroupCompLinked (const ValueTree& group)
+    {
+        return group.hasType (ids::EditGroup) && (bool) group.getProperty (ids::linkComp, true);
+    }
+
+    void ProjectModel::setTrackEditGroup (ValueTree track, const juce::String& groupId)
+    {
+        if (! track.hasType (ids::Track))
+            return;
+        const auto kind = track[ids::kind].toString();
+        if (kind != "audio" && kind != "midi")
+            return;
+
+        if (groupId.isEmpty() || ! getEditGroupById (groupId).isValid())
+        {
+            track.removeProperty (ids::editGroupRef, &undo);
+            return;
+        }
+        track.setProperty (ids::editGroupRef, groupId, &undo);
+    }
+
+    juce::String ProjectModel::getTrackEditGroup (const ValueTree& track)
+    {
+        return track.hasType (ids::Track) ? track[ids::editGroupRef].toString() : juce::String();
+    }
+
+    juce::Array<juce::ValueTree> ProjectModel::tracksInEditGroup (const juce::String& groupId) const
+    {
+        juce::Array<juce::ValueTree> result;
+        if (groupId.isEmpty())
+            return result;
+        for (const auto tr : tracks())
+            if (tr[ids::editGroupRef].toString() == groupId)
+                result.add (tr);
+        return result;
+    }
+
+    juce::Array<juce::ValueTree> ProjectModel::activeEditGroupPeers (const ValueTree& track,
+                                                                     bool forComp) const
+    {
+        juce::Array<juce::ValueTree> result;
+        if (! track.hasType (ids::Track))
+            return result;
+        result.add (track);
+
+        const auto gid = getTrackEditGroup (track);
+        if (gid.isEmpty())
+            return result;
+        const auto group = getEditGroupById (gid);
+        if (! isEditGroupEnabled (group))
+            return result;
+        if (forComp ? ! isEditGroupCompLinked (group) : ! isEditGroupEditLinked (group))
+            return result;
+
+        for (const auto tr : tracks())
+            if (tr != track && tr[ids::editGroupRef].toString() == gid)
+                result.add (tr);
+        return result;
+    }
+
+    juce::Array<juce::ValueTree> ProjectModel::findEditGroupPeerClips (const ValueTree& clip) const
+    {
+        juce::Array<juce::ValueTree> result;
+        if (! clip.hasType (ids::Clip))
+            return result;
+        result.add (clip);
+
+        const auto track = clip.getParent().getParent();
+        const auto peers = activeEditGroupPeers (track, false);
+        if (peers.size() <= 1)
+            return result;
+
+        const auto group = getEditGroupById (getTrackEditGroup (track));
+        const bool phaseLocked = isEditGroupPhaseLocked (group);
+        const double start = clipStartSeconds (clip);
+        const double end   = start + clipLengthSeconds (clip);
+        const double tol   = phaseLocked ? 2.0e-3 : 5.0e-2;
+
+        for (const auto& peerTrack : peers)
+        {
+            if (peerTrack == track)
+                continue;
+            ValueTree bestMatch;
+            double bestError = std::numeric_limits<double>::max();
+            for (const auto candidate : peerTrack.getChildWithName (ids::Clips))
+            {
+                const double cs = clipStartSeconds (candidate);
+                const double ce = cs + clipLengthSeconds (candidate);
+                const double err = std::abs (cs - start) + std::abs (ce - end);
+                if (std::abs (cs - start) <= tol && std::abs (ce - end) <= tol
+                    && err < bestError)
+                {
+                    bestError = err;
+                    bestMatch = candidate;
+                }
+            }
+            if (bestMatch.isValid())
+                result.add (bestMatch);
+        }
+        return result;
+    }
+
+    juce::Array<juce::ValueTree> ProjectModel::findEditGroupPeerTakes (const ValueTree& takeClip) const
+    {
+        juce::Array<juce::ValueTree> result;
+        auto takes = takeClip.getParent();
+        auto track = takes.getParent();
+        if (! takes.hasType (ids::Takes) || ! track.hasType (ids::Track))
+            return result;
+
+        const auto peers = activeEditGroupPeers (track, true);
+        if (peers.size() <= 1)
+            return result;
+
+        const double start = clipStartSeconds (takeClip);
+        const double end   = start + clipLengthSeconds (takeClip);
+        const double tol   = 5.0e-3;
+        const auto leaderGroup = takeClip[ids::takeGroup].toString();
+
+        // Determine the 0-based index of `takeClip` among takes on its own track
+        // covering the same take region. Simultaneous multi-track recordings
+        // stash takes in lockstep order, so index matching is exact and stable.
+        int leaderIndex = -1;
+        int matchIdx = 0;
+        for (const auto candidate : takes)
+        {
+            const bool sameGroup = leaderGroup.isNotEmpty()
+                                && candidate[ids::takeGroup].toString() == leaderGroup;
+            const double cs = clipStartSeconds (candidate);
+            const double ce = cs + clipLengthSeconds (candidate);
+            const bool sameSpan = std::abs (cs - start) <= tol && std::abs (ce - end) <= tol;
+            if (sameGroup || sameSpan)
+            {
+                if (candidate == takeClip)
+                {
+                    leaderIndex = matchIdx;
+                    break;
+                }
+                ++matchIdx;
+            }
+        }
+        if (leaderIndex < 0)
+            return result;
+
+        for (const auto& peerTrack : peers)
+        {
+            if (peerTrack == track)
+                continue;
+            const auto peerTakes = getTakes (peerTrack);
+            if (! peerTakes.isValid())
+                continue;
+            std::vector<ValueTree> regionTakes;
+            for (const auto candidate : peerTakes)
+            {
+                const double cs = clipStartSeconds (candidate);
+                const double ce = cs + clipLengthSeconds (candidate);
+                if (std::abs (cs - start) <= tol && std::abs (ce - end) <= tol)
+                    regionTakes.push_back (candidate);
+            }
+            if (leaderIndex < (int) regionTakes.size())
+                result.add (regionTakes[(size_t) leaderIndex]);
+        }
+        return result;
+    }
+
+    ValueTree ProjectModel::addWarpMarkerForClip (ValueTree clip, double sourceSeconds,
+                                                  double beat, double baseBpm)
+    {
+        if (! clip.hasType (ids::Clip))
+            return {};
+        auto leaderSource = getSourceById (clip[ids::contentRef].toString());
+        if (! leaderSource.isValid())
+            return {};
+
+        const double leaderOffset = clipOffsetSeconds (clip);
+        const double relFromClip = sourceSeconds - leaderOffset;
+        auto created = addWarpMarker (leaderSource, sourceSeconds, beat, baseBpm);
+        if (! created.isValid())
+            return {};
+
+        std::set<juce::String> seenSources { leaderSource[ids::id].toString() };
+        for (const auto& peer : findEditGroupPeerClips (clip))
+        {
+            if (peer == clip) continue;
+            const auto sid = peer[ids::contentRef].toString();
+            if (! seenSources.insert (sid).second) continue;
+            if (auto peerSource = getSourceById (sid); peerSource.isValid())
+            {
+                const double peerSrcSec = juce::jmax (0.0, clipOffsetSeconds (peer) + relFromClip);
+                addWarpMarker (peerSource, peerSrcSec, beat, baseBpm);
+            }
+        }
+        return created;
+    }
+
+    void ProjectModel::moveWarpMarkerForClip (ValueTree clip, int markerIndex,
+                                              double newSourceSeconds)
+    {
+        if (! clip.hasType (ids::Clip))
+            return;
+        auto leaderSource = getSourceById (clip[ids::contentRef].toString());
+        const auto leaderMarkers = getWarpMarkers (leaderSource);
+        if (markerIndex < 0 || markerIndex >= (int) leaderMarkers.size())
+            return;
+
+        const double targetBeat = leaderMarkers[(size_t) markerIndex].beat;
+        const double deltaSec = newSourceSeconds - leaderMarkers[(size_t) markerIndex].sourceSeconds;
+        setWarpMarkerSourceSeconds (leaderMarkers[(size_t) markerIndex].tree, newSourceSeconds);
+
+        std::set<juce::String> seenSources { leaderSource[ids::id].toString() };
+        for (const auto& peer : findEditGroupPeerClips (clip))
+        {
+            if (peer == clip) continue;
+            const auto sid = peer[ids::contentRef].toString();
+            if (! seenSources.insert (sid).second) continue;
+            if (auto peerSource = getSourceById (sid); peerSource.isValid())
+            {
+                const auto peerMarkers = getWarpMarkers (peerSource);
+                // Match by beat first (phase-locked grid); fall back to markerIndex.
+                int matchIdx = -1;
+                for (int i = 0; i < (int) peerMarkers.size(); ++i)
+                    if (std::abs (peerMarkers[(size_t) i].beat - targetBeat) <= 1.0e-4)
+                    {
+                        matchIdx = i;
+                        break;
+                    }
+                if (matchIdx < 0 && markerIndex < (int) peerMarkers.size())
+                    matchIdx = markerIndex;
+                if (matchIdx >= 0)
+                    setWarpMarkerSourceSeconds (peerMarkers[(size_t) matchIdx].tree,
+                        juce::jmax (1.0e-4, peerMarkers[(size_t) matchIdx].sourceSeconds + deltaSec));
+            }
+        }
+    }
+
+    void ProjectModel::removeWarpMarkerForClip (ValueTree clip, int markerIndex)
+    {
+        if (! clip.hasType (ids::Clip))
+            return;
+        auto leaderSource = getSourceById (clip[ids::contentRef].toString());
+        const auto leaderMarkers = getWarpMarkers (leaderSource);
+        if (markerIndex < 0 || markerIndex >= (int) leaderMarkers.size())
+            return;
+
+        const double targetBeat = leaderMarkers[(size_t) markerIndex].beat;
+        removeWarpMarker (leaderMarkers[(size_t) markerIndex].tree);
+
+        std::set<juce::String> seenSources { leaderSource[ids::id].toString() };
+        for (const auto& peer : findEditGroupPeerClips (clip))
+        {
+            if (peer == clip) continue;
+            const auto sid = peer[ids::contentRef].toString();
+            if (! seenSources.insert (sid).second) continue;
+            if (auto peerSource = getSourceById (sid); peerSource.isValid())
+            {
+                const auto peerMarkers = getWarpMarkers (peerSource);
+                for (const auto& pm : peerMarkers)
+                    if (std::abs (pm.beat - targetBeat) <= 1.0e-4)
+                    {
+                        removeWarpMarker (pm.tree);
+                        break;
+                    }
+            }
+        }
+    }
+
+    void ProjectModel::clearWarpMarkersForClip (ValueTree clip)
+    {
+        if (! clip.hasType (ids::Clip))
+            return;
+        auto leaderSource = getSourceById (clip[ids::contentRef].toString());
+        if (! leaderSource.isValid())
+            return;
+        clearWarpMarkers (leaderSource);
+
+        std::set<juce::String> seenSources { leaderSource[ids::id].toString() };
+        for (const auto& peer : findEditGroupPeerClips (clip))
+        {
+            if (peer == clip) continue;
+            const auto sid = peer[ids::contentRef].toString();
+            if (! seenSources.insert (sid).second) continue;
+            if (auto peerSource = getSourceById (sid); peerSource.isValid())
+                clearWarpMarkers (peerSource);
+        }
+    }
+
     // ── Comp takes ───────────────────────────────────────────────────────────────
     juce::ValueTree ProjectModel::getTakes (const ValueTree& track)
     {
@@ -5516,6 +6054,22 @@ namespace dishsoap
 
     void ProjectModel::activateTake (ValueTree takeClip)
     {
+        auto takes = takeClip.getParent();
+        auto track = takes.getParent();
+        if (! takes.hasType (ids::Takes) || ! track.hasType (ids::Track))
+            return;
+
+        // Resolve phase-locked peer takes before mutating any track so indices stay aligned.
+        const auto peerTakes = findEditGroupPeerTakes (takeClip);
+
+        beginUndoStep ("Pick take");
+        activateTakeSingle (takeClip);
+        for (auto peerTake : peerTakes)
+            activateTakeSingle (peerTake);
+    }
+
+    void ProjectModel::activateTakeSingle (ValueTree takeClip)
+    {
         const auto group = takeClip[ids::takeGroup].toString();
         auto takes = takeClip.getParent();      // Takes node
         auto track = takes.getParent();
@@ -5523,7 +6077,6 @@ namespace dishsoap
             return;
         auto clips = track.getChildWithName (ids::Clips);
 
-        beginUndoStep ("Pick take");
         bool isRegionalComp = false;
         for (auto c : clips)
             if (c[ids::takeGroup].toString() == group
@@ -5578,8 +6131,37 @@ namespace dishsoap
         if (to - from < 0.05)
             return {};
 
-        auto clips = track.getChildWithName (ids::Clips);
+        // Resolve phase-locked peer takes BEFORE archiving/splitting so every
+        // member track swipes the identical [from, to) slice in one undo step.
+        const auto peerTakes = findEditGroupPeerTakes (takeClip);
+
         beginUndoStep ("Comp take region");
+        auto selected = compTakeRangeSingle (takeClip, from, to);
+        if (selected.isValid())
+            for (auto peerTake : peerTakes)
+                compTakeRangeSingle (peerTake, from, to);
+        return selected;
+    }
+
+    ValueTree ProjectModel::compTakeRangeSingle (ValueTree takeClip, double from, double to)
+    {
+        auto takes = takeClip.getParent();
+        auto track = takes.getParent();
+        if (! takes.hasType (ids::Takes) || ! track.hasType (ids::Track))
+            return {};
+
+        const auto group = takeClip[ids::takeGroup].toString();
+        if (group.isEmpty())
+            return {};
+
+        const double takeStart = clipStartSeconds (takeClip);
+        const double takeEnd = takeStart + clipLengthSeconds (takeClip);
+        from = juce::jmax (takeStart, from);
+        to   = juce::jmin (takeEnd, to);
+        if (to - from < 0.05)
+            return {};
+
+        auto clips = track.getChildWithName (ids::Clips);
 
         // The first regional edit turns the active full pass into a composite.
         // Archive that full pass once before splitting it so swiping can always
@@ -5809,8 +6391,34 @@ namespace dishsoap
 
     juce::ValueTree ProjectModel::splitClip (ValueTree clip, double atSeconds)
     {
+        if (! clip.hasType (ids::Clip))
+            return {};
+        const auto track = clip.getParent().getParent();
+        const auto peerTracks = activeEditGroupPeers (track, false);
+
         beginUndoStep ("Split clip");
-        return splitClipImpl (clip, atSeconds);
+        auto right = splitClipImpl (clip, atSeconds);
+        if (! right.isValid())
+            return {};
+
+        // Sample-accurate phase-locked split: slice any clip on sibling tracks
+        // in the same active EditGroup spanning the exact same `atSeconds`.
+        for (const auto& peerTrack : peerTracks)
+        {
+            if (peerTrack == track)
+                continue;
+            std::vector<ValueTree> toSplit;
+            for (auto c : peerTrack.getChildWithName (ids::Clips))
+            {
+                const double s = clipStartSeconds (c);
+                const double e = s + clipLengthSeconds (c);
+                if (atSeconds > s + 1.0e-6 && atSeconds < e - 1.0e-6)
+                    toSplit.push_back (c);
+            }
+            for (auto& c : toSplit)
+                splitClipImpl (c, atSeconds);
+        }
+        return right;
     }
 
     ValueTree ProjectModel::replaceClipRegionWithRender (

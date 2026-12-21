@@ -12,6 +12,7 @@
 #include "io/MixExporter.h"
 #include <thread>
 #include "io/ExportPreset.h"
+#include "io/DawProject.h"
 #include "io/TakeRecorder.h"
 #include "io/ClipRegionRender.h"
 #include "io/AutoSampler.h"
@@ -476,13 +477,149 @@ TEST_CASE ("Export presets round-trip and sanitize malformed settings", "[export
     CHECK (malformed[0].params.bitDepth == 24);
     CHECK (malformed[0].params.dither == 2);
     CHECK (malformed[0].params.outRate == Approx (0.0));
-    CHECK (malformed[0].params.companion == 3);
+    CHECK (malformed[0].params.companion == 4);
     CHECK (malformed[0].params.flac);
     CHECK_FALSE (malformed[0].params.ogg);
     CHECK (malformed[0].params.tail == TailMode::none);
     CHECK (malformed[0].params.stemGroup == 2);
     CHECK (malformed[0].params.stemNameTemplate == "{index} {track}");
     CHECK (deserializeExportPresets ("not xml").empty());
+
+    // Round-trip 32-bit float WAV, AIFF, MP3, and LUFS normalization presets.
+    ExportPreset wav32;
+    wav32.name = "Mastering Float";
+    wav32.params.bitDepth = 32;
+    wav32.params.normalize = true;
+    wav32.params.normalizeMode = NormalizeMode::lufs;
+    wav32.params.targetLufs = -16.0;
+    wav32.params.truePeakCeilingDb = -1.5;
+    wav32.params.companion = 4;
+
+    ExportPreset aiffPreset;
+    aiffPreset.name = "Studio AIFF";
+    aiffPreset.params.aiff = true;
+    aiffPreset.params.bitDepth = 24;
+
+    ExportPreset mp3Preset;
+    mp3Preset.name = "Client MP3";
+    mp3Preset.params.mp3 = true;
+    mp3Preset.params.mp3Kbps = 192;
+
+    const auto roundTripped = deserializeExportPresets (
+        serializeExportPresets ({ wav32, aiffPreset, mp3Preset }));
+    REQUIRE (roundTripped.size() == 3);
+    CHECK (roundTripped[0].params.bitDepth == 32);
+    CHECK (roundTripped[0].params.normalizeMode == NormalizeMode::lufs);
+    CHECK (roundTripped[0].params.targetLufs == Approx (-16.0));
+    CHECK (roundTripped[0].params.truePeakCeilingDb == Approx (-1.5));
+    CHECK (roundTripped[0].params.companion == 4);
+    CHECK (roundTripped[1].params.aiff);
+    CHECK (roundTripped[1].params.bitDepth == 24);
+    CHECK (roundTripped[2].params.mp3);
+    CHECK (roundTripped[2].params.mp3Kbps == 192);
+}
+
+TEST_CASE ("Offline export writes 32-bit float WAV, AIFF, optional MP3, and normalizes to LUFS", "[export]")
+{
+    constexpr double sr = 48000.0;
+    const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("dishsoap-batch-a-export", {}, true);
+    REQUIRE (tempDir.createDirectory().wasOk());
+    struct DirCleanup { juce::File d; ~DirCleanup() { d.deleteRecursively(); } } cleanup { tempDir };
+
+    // 1) 32-bit float WAV preserves >0 dBFS peaks without integer clipping.
+    {
+        juce::AudioBuffer<float> hot (2, 4800);
+        for (int i = 0; i < hot.getNumSamples(); ++i)
+        {
+            const float s = 1.4f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / (float) sr);
+            hot.setSample (0, i, s);
+            hot.setSample (1, i, -s);
+        }
+        const auto f = tempDir.getChildFile ("master_float.wav");
+        REQUIRE (writeWav (hot, sr, f, 32, 0, { "Title", "Artist", "USRC17607839" }));
+
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (f.createInputStream().release(), true));
+        REQUIRE (reader != nullptr);
+        CHECK (reader->bitsPerSample == 32);
+        CHECK (reader->usesFloatingPointData);
+        juce::AudioBuffer<float> decoded (2, (int) reader->lengthInSamples);
+        REQUIRE (reader->read (&decoded, 0, decoded.getNumSamples(), 0, true, true));
+        CHECK (decoded.getMagnitude (0, 0, decoded.getNumSamples()) == Approx (1.4f).margin (1.0e-4f));
+    }
+
+    // 2) AIFF 24-bit and 16-bit write and decode cleanly.
+    for (int bits : { 16, 24 })
+    {
+        juce::AudioBuffer<float> tone (2, 4800);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+        {
+            const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 997.0f * (float) i / (float) sr);
+            tone.setSample (0, i, s);
+            tone.setSample (1, i, s);
+        }
+        const auto f = tempDir.getChildFile ("master_" + juce::String (bits) + ".aiff");
+        REQUIRE (writeAiff (tone, sr, f, bits, 1));
+
+        juce::AiffAudioFormat aiff;
+        std::unique_ptr<juce::AudioFormatReader> reader (aiff.createReaderFor (f.createInputStream().release(), true));
+        REQUIRE (reader != nullptr);
+        CHECK ((int) reader->bitsPerSample == bits);
+        CHECK (reader->sampleRate == Approx (sr));
+        juce::AudioBuffer<float> decoded (2, (int) reader->lengthInSamples);
+        REQUIRE (reader->read (&decoded, 0, decoded.getNumSamples(), 0, true, true));
+        CHECK (decoded.getMagnitude (0, 0, decoded.getNumSamples()) == Approx (0.5f).margin (0.002f));
+    }
+
+    // 3) Optional MP3 via system lame/ffmpeg when available.
+    if (isMp3ExportAvailable())
+    {
+        juce::AudioBuffer<float> tone (2, (int) sr);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+        {
+            const float s = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / (float) sr);
+            tone.setSample (0, i, s);
+            tone.setSample (1, i, s);
+        }
+        const auto mp3File = tempDir.getChildFile ("client.mp3");
+        REQUIRE (writeMp3 (tone, sr, mp3File, 320, { "Demo Mix", "Dish Soap", "USRC17607839" }));
+        CHECK (mp3File.existsAsFile());
+        CHECK (mp3File.getSize() > 8000);
+    }
+
+    // 4) BS.1770 LUFS normalization hits target when headroom allows, and clamps to ceiling otherwise.
+    {
+        auto makeTone = [] (float amp, int samples)
+        {
+            juce::AudioBuffer<float> b (2, samples);
+            for (int i = 0; i < samples; ++i)
+            {
+                const float s = amp * std::sin (2.0f * juce::MathConstants<float>::pi * 997.0f * (float) i / (float) sr);
+                b.setSample (0, i, s);
+                b.setSample (1, i, s);
+            }
+            return b;
+        };
+
+        // Quiet -20 LUFS tone -> normalized cleanly to -14 LUFS.
+        auto quiet = makeTone (0.1f, (int) (sr * 3.0));
+        applyDeliveryNormalization (quiet, sr, NormalizeMode::lufs, -14.0, -1.0);
+        CHECK (integratedLoudnessDb (quiet, sr) == Approx (-14.0).margin (0.15));
+        CHECK (truePeakDb (quiet) <= -1.0 + 0.05);
+
+        // Loud tone -> attenuated cleanly down to -14 LUFS.
+        auto loud = makeTone (0.5f, (int) (sr * 3.0));
+        applyDeliveryNormalization (loud, sr, NormalizeMode::lufs, -14.0, -1.0);
+        CHECK (integratedLoudnessDb (loud, sr) == Approx (-14.0).margin (0.15));
+
+        // High crest factor (quiet body + loud transient) -> ceiling clamp stops peak at -1.0 dBTP.
+        auto spiky = makeTone (0.03f, (int) (sr * 3.0));
+        spiky.setSample (0, 24000, 0.7f);
+        spiky.setSample (1, 24000, 0.7f);
+        applyDeliveryNormalization (spiky, sr, NormalizeMode::lufs, -14.0, -1.0);
+        CHECK (truePeakDb (spiky) == Approx (-1.0).margin (0.15));
+    }
 }
 
 TEST_CASE ("Real-time hardware bounce plans latency and tails in device samples",
@@ -7953,4 +8090,513 @@ TEST_CASE ("Direct-tap stem render trims cumulative tap latency so bus stems sta
     // Impulse must land right at sample 0 of the rendered stem (not delayed to sample 256).
     // Two -3 dB pan-law stages (source + bus) scale 0.8 -> 0.4.
     CHECK (std::abs (stem.getSample (0, 0)) == Approx (0.4f).margin (0.02f));
+}
+
+namespace
+{
+    struct SpyExternalMidiSink final : public ExternalMidiSink
+    {
+        struct Captured
+        {
+            int portSlot = -1;
+            int forceChannel = 0;
+            juce::MidiMessage msg;
+        };
+        std::vector<Captured> events;
+
+        bool pushMessage (int portSlot, int forceChannel,
+                          const juce::MidiMessage& message,
+                          double) noexcept override
+        {
+            juce::MidiMessage remapped = message;
+            if (forceChannel >= 1 && forceChannel <= 16
+                && remapped.getRawDataSize() >= 2)
+            {
+                const juce::uint8 status = remapped.getRawData()[0] & 0xF0u;
+                if (status >= 0x80u && status <= 0xE0u)
+                    remapped.setChannel (forceChannel);
+            }
+            events.push_back ({ portSlot, forceChannel, remapped });
+            return true;
+        }
+    };
+}
+
+TEST_CASE ("External hardware MIDI output streams notes, remaps channels, flushes on stop/port-change, suppresses SimpleSynth, and stays silent offline",
+           "[engine][hardware-io][midi]")
+{
+    SpyExternalMidiSink spy;
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.prepare (kRate, kBlock);
+    engine.setExternalMidiSink (&spy);
+
+    auto makeMidiOutState = [] (int portSlot, int forceChannel, bool withNote)
+    {
+        auto state = std::make_unique<EngineState>();
+        TrackVoice track;
+        track.isMidi = true;
+        track.audible = true;
+        track.externalMidiPort = portSlot;
+        track.externalMidiChannel = forceChannel;
+        if (withNote)
+            track.notes.push_back ({ 0.0, 1.0, 60, 0.9f, 1 });
+        state->tracks.push_back (std::move (track));
+        state->renderOrder = { 0 };
+        return state;
+    };
+
+    engine.setState (makeMidiOutState (0, 5, true));
+    engine.play();
+
+    juce::AudioBuffer<float> block (2, kBlock);
+    engine.process (block);
+
+    // SimpleSynth fallback must be suppressed when routing to external MIDI hardware.
+    CHECK (peakOf (block) <= 0.0f);
+
+    // NoteOn arrived on port 0 remapped to channel 5.
+    bool sawNoteOnCh5 = false;
+    for (const auto& ev : spy.events)
+        if (ev.portSlot == 0 && ev.msg.isNoteOn() && ev.msg.getNoteNumber() == 60
+            && ev.msg.getChannel() == 5)
+            sawNoteOnCh5 = true;
+    CHECK (sawNoteOnCh5);
+
+    // Stopping while note 60 is held must flush NoteOff + AllNotesOff on port 0 / ch 5.
+    spy.events.clear();
+    engine.stop();
+    engine.process (block);
+    bool sawNoteOff = false, sawAllNotesOff = false;
+    for (const auto& ev : spy.events)
+    {
+        if (ev.portSlot == 0 && ev.msg.isNoteOff() && ev.msg.getNoteNumber() == 60
+            && ev.msg.getChannel() == 5)
+            sawNoteOff = true;
+        if (ev.portSlot == 0 && ev.msg.isAllNotesOff() && ev.msg.getChannel() == 5)
+            sawAllNotesOff = true;
+    }
+    CHECK (sawNoteOff);
+    CHECK (sawAllNotesOff);
+
+    // Switching ports while a live note is held must send NoteOff to the OLD port.
+    spy.events.clear();
+    engine.setLiveTargetTrack (0);
+    engine.pushLiveMessage (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100));
+    engine.process (block);
+    REQUIRE_FALSE (spy.events.empty());
+
+    spy.events.clear();
+    engine.setState (makeMidiOutState (1, 2, false));
+    engine.process (block);
+    bool releasedOnOldPort = false;
+    for (const auto& ev : spy.events)
+        if (ev.portSlot == 0 && ev.msg.isNoteOff() && ev.msg.getNoteNumber() == 64
+            && ev.msg.getChannel() == 5)
+            releasedOnOldPort = true;
+    CHECK (releasedOnOldPort);
+
+    // Offline render must never emit live external hardware MIDI.
+    spy.events.clear();
+    engine.setState (makeMidiOutState (0, 1, true));
+    const auto offlineBuf = renderProject (engine, kRate, kBlock, 0.1, false);
+    CHECK (spy.events.empty());
+    CHECK (peakOf (offlineBuf) >= 0.0f);
+
+    engine.setExternalMidiSink (nullptr);
+}
+
+TEST_CASE ("Hardware audio insert routes sends to non-overlapping physical outputs, blends returns, and bypasses offline",
+           "[engine][hardware-io][audio-insert]")
+{
+    PlaybackEngine engine;
+    engine.setMasterGainDb (0.0f);
+    engine.setPanLaw (dsp::PanLaw::zeroDb);
+    engine.prepare (kRate, kBlock);
+
+    auto makeHwState = [] (int outCh, int inCh, int width, float sendG, float retG, float mix)
+    {
+        auto state = std::make_unique<EngineState>();
+        TrackVoice track;
+        track.audible = true;
+        track.hwInsert.enabled = true;
+        track.hwInsert.outChannel = outCh;
+        track.hwInsert.inChannel = inCh;
+        track.hwInsert.numChannels = width;
+        track.hwInsert.sendGain = sendG;
+        track.hwInsert.returnGain = retG;
+        track.hwInsert.mix = mix;
+        ClipVoice cv;
+        cv.sample = makeDc (1.0, 0.8f);
+        cv.startSeconds = 0.0;
+        cv.lengthSeconds = 1.0;
+        track.clips.push_back (std::move (cv));
+        state->tracks.push_back (std::move (track));
+        state->renderOrder = { 0 };
+        return state;
+    };
+
+    // 6-channel physical device: 0/1 = Monitor, 2/3 = Hardware Insert, 4/5 = Cue.
+    engine.setState (makeHwState (2, 2, 2, 0.5f, 1.0f, 0.75f));
+    engine.play();
+
+    juce::AudioBuffer<float> devIn (6, kBlock);
+    devIn.clear();
+    juce::FloatVectorOperations::fill (devIn.getWritePointer (2), 0.2f, kBlock);
+    juce::FloatVectorOperations::fill (devIn.getWritePointer (3), -0.4f, kBlock);
+
+    juce::AudioBuffer<float> devOut (6, kBlock);
+    devOut.clear();
+    juce::AudioBuffer<float> mainSlice (devOut.getArrayOfWritePointers(), 2, 0, kBlock);
+    juce::AudioBuffer<float> cueSlice  (devOut.getArrayOfWritePointers() + 4, 2, 0, kBlock);
+
+    engine.captureInput (devIn);
+    engine.process (mainSlice, &cueSlice, &devOut, 0, 4);
+
+    // Hardware send on ch 2/3 must carry 0.8 * 0.5 = 0.4.
+    CHECK (devOut.getSample (2, kBlock - 1) == Approx (0.4f).margin (1.0e-4f));
+    CHECK (devOut.getSample (3, kBlock - 1) == Approx (0.4f).margin (1.0e-4f));
+
+    // Main mix receives dry (0.25 * 0.8 = 0.2) + wet (0.75 * return).
+    // Left: 0.2 + 0.75 * 0.2 = 0.35; Right: 0.2 + 0.75 * (-0.4) = -0.10.
+    CHECK (mainSlice.getSample (0, kBlock - 1) == Approx (0.35f).margin (1.0e-3f));
+    CHECK (mainSlice.getSample (1, kBlock - 1) == Approx (-0.10f).margin (1.0e-3f));
+
+    // Cue channels 4/5 stay clean.
+    CHECK (peakOf (cueSlice) == Approx (0.0f));
+
+    // Misconfigured send overlapping monitor (outCh = 0) must never write into monitor outputs.
+    engine.setState (makeHwState (0, 2, 2, 1.0f, 1.0f, 1.0f));
+    devIn.clear();
+    devOut.clear();
+    engine.captureInput (devIn);
+    engine.process (mainSlice, &cueSlice, &devOut, 0, 4);
+    CHECK (peakOf (mainSlice) == Approx (0.0f));   // 100% wet with silent return; send did NOT stomp main
+
+    // Offline render bypasses hardware insert and preserves dry clip audio (0.8).
+    engine.setState (makeHwState (2, 2, 2, 0.5f, 1.0f, 1.0f));
+    const auto offlineBuf = renderProject (engine, kRate, kBlock, 0.05, false);
+    CHECK (offlineBuf.getSample (0, offlineBuf.getNumSamples() - 1) == Approx (0.8f).margin (1.0e-3f));
+}
+
+TEST_CASE ("Hardware round-trip Ping accurately measures delayed loopback impulse across blocks",
+           "[engine][hardware-io][ping]")
+{
+    constexpr int pingBlock = 128;
+    constexpr int targetDelaySamples = 317;   // non-multiple of block size!
+
+    PlaybackEngine engine;
+    engine.prepare (kRate, pingBlock);
+    engine.setState (std::make_unique<EngineState>());
+
+    // Synthetic loopback delay ring between devOut[2] and devIn[2].
+    std::vector<float> delayLine (4096, 0.0f);
+    int writeIdx = 0;
+
+    engine.startHardwarePing (2, 2);
+    CHECK (engine.getHardwarePingResult().state == PlaybackEngine::HardwarePingResult::State::running);
+
+    juce::AudioBuffer<float> devIn (4, pingBlock);
+    juce::AudioBuffer<float> devOut (4, pingBlock);
+    juce::AudioBuffer<float> mainSlice (devOut.getArrayOfWritePointers(), 2, 0, pingBlock);
+
+    for (int blockIdx = 0; blockIdx < 20; ++blockIdx)
+    {
+        devIn.clear();
+        // Read delayed loopback samples from `targetDelaySamples` ago.
+        for (int i = 0; i < pingBlock; ++i)
+        {
+            const int readIdx = (writeIdx + i - targetDelaySamples + (int) delayLine.size())
+                                % (int) delayLine.size();
+            devIn.setSample (2, i, delayLine[(size_t) readIdx]);
+        }
+
+        devOut.clear();
+        engine.captureInput (devIn);
+        engine.process (mainSlice, nullptr, &devOut, 0, -1);
+
+        // Push devOut[2] into the loopback delay ring for future callbacks.
+        for (int i = 0; i < pingBlock; ++i)
+            delayLine[(size_t) ((writeIdx + i) % (int) delayLine.size())] = devOut.getSample (2, i);
+        writeIdx = (writeIdx + pingBlock) % (int) delayLine.size();
+
+        const auto res = engine.getHardwarePingResult();
+        if (res.state != PlaybackEngine::HardwarePingResult::State::running)
+            break;
+    }
+
+    const auto result = engine.getHardwarePingResult();
+    REQUIRE (result.state == PlaybackEngine::HardwarePingResult::State::complete);
+    CHECK (result.latencySamples == targetDelaySamples);
+    CHECK (result.peakLevel == Approx (0.5f).margin (0.01f));
+
+    // Ping on a reserved monitor channel (0) must fail immediately without clicking monitors.
+    engine.startHardwarePing (0, 2);
+    devIn.clear();
+    devOut.clear();
+    engine.captureInput (devIn);
+    engine.process (mainSlice, nullptr, &devOut, 0, -1);
+    CHECK (engine.getHardwarePingResult().state == PlaybackEngine::HardwarePingResult::State::failed);
+    CHECK (peakOf (mainSlice) == Approx (0.0f));
+
+    // Ping with disconnected loopback (silence) times out cleanly to failed.
+    engine.startHardwarePing (2, 2);
+    for (int b = 0; b < 120; ++b)
+    {
+        devIn.clear();
+        devOut.clear();
+        engine.captureInput (devIn);
+        engine.process (mainSlice, nullptr, &devOut, 0, -1);
+        if (engine.getHardwarePingResult().state != PlaybackEngine::HardwarePingResult::State::running)
+            break;
+    }
+    CHECK (engine.getHardwarePingResult().state == PlaybackEngine::HardwarePingResult::State::failed);
+}
+
+TEST_CASE ("DAWproject export and import round-trip tracks, audio/MIDI clips, tempo/meter maps, markers, sends, and automation",
+           "[dawproject][export][import]")
+{
+    const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                         .getNonexistentChildFile ("dishsoap-dawproject-rt", "");
+    tmp.createDirectory();
+    const auto wavFile    = tmp.getChildFile ("lead_guitar.wav");
+    const auto dawFile    = tmp.getChildFile ("session.dawproject");
+    const auto extractDir = tmp.getChildFile ("extracted");
+
+    // Write a real 24-bit stereo WAV file to embed.
+    {
+        juce::AudioBuffer<float> audio (2, 48000);
+        for (int i = 0; i < 48000; ++i)
+        {
+            const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / 48000.0f);
+            audio.setSample (0, i, s);
+            audio.setSample (1, i, -s);
+        }
+        REQUIRE (writeWav (audio, 48000.0, wavFile, 24));
+    }
+
+    ProjectModel src;
+    ProjectMetadata md;
+    md.title = "Studio Session";
+    md.artist = "Dish Soap Artist";
+    src.setProjectMetadata (md);
+    src.setMasterGainDb (-1.5f);
+    src.setBpm (128.0);
+    src.setTimeSig (4, 4);
+    src.addTempoPoint (8.0, 140.0, true);
+    src.addTimeSignaturePoint (8.0, 3, 4);
+    src.addMarker (0.0, "Intro");
+    src.addMarker (src.beatsToSeconds (8.0), "Chorus");
+
+    auto gtrTrack = src.tracks().getChild (0);
+    src.setTrackName (gtrTrack, "Lead Guitar");
+    src.setTrackGainDb (gtrTrack, -3.0f);
+    src.setTrackPan (gtrTrack, -0.5f);
+    src.setTrackColour (gtrTrack, 0xFFE86A58u);
+
+    auto synthTrack = src.addMidiTrack ("Synth Lead");
+    src.setTrackGainDb (synthTrack, -6.0f);
+    src.setTrackPan (synthTrack, 0.4f);
+    src.setTrackMute (synthTrack, true);
+
+    auto busTrack = src.addBusTrack ("Instruments");
+    auto revTrack = src.addReturnTrack ("Reverb");
+    src.setTrackOutput (gtrTrack, busTrack[ids::id].toString());
+    auto sendNode = src.addSend (gtrTrack, revTrack[ids::id].toString());
+    src.setSendLevelDb (sendNode, -9.0f);
+    src.setSendPreFader (sendNode, false);
+
+    // Audio clip with offset and fades + volume/pan automation.
+    const auto audioSrcId = src.addAudioSource (wavFile);
+    auto audioClip = src.addClip (gtrTrack, audioSrcId, 0.0, src.beatsToSeconds (4.0), "Guitar Riff");
+    src.slipClipContent (audioClip, 0.25);
+    src.setClipFades (audioClip, 0.1, 0.2, false);
+    auto volLane = src.getOrCreateLane (gtrTrack, ids::gainDb);
+    src.addAutomationPoint (volLane, 0.0, -3.0f);
+    src.addAutomationPoint (volLane, src.beatsToSeconds (4.0), 0.0f);
+    auto panLane = src.getOrCreateLane (gtrTrack, ids::pan);
+    src.addAutomationPoint (panLane, 0.0, -0.5f);
+    src.addAutomationPoint (panLane, src.beatsToSeconds (4.0), 0.5f);
+
+    // MIDI clip with notes on channels 1 and 3.
+    const auto midiSrcId = src.addMidiSource();
+    auto midiSrc = src.getSourceById (midiSrcId);
+    auto n1 = src.addNoteBeats (midiSrc, 60, 0.0, 1.0, 0.9f);
+    auto n2 = src.addNoteBeats (midiSrc, 67, 1.5, 0.5, 0.6f);
+    src.setNoteChannel (n2, 3);
+    src.addClip (synthTrack, midiSrcId, src.beatsToSeconds (2.0), src.beatsToSeconds (4.0), "Lead Melody");
+
+    const auto exp = dawproject::exportDawProject (src, dawFile);
+    REQUIRE (exp.ok);
+    CHECK (exp.tracksExported == 4);
+    CHECK (exp.audioClipsExported == 1);
+    CHECK (exp.midiClipsExported == 1);
+    CHECK (exp.audioFilesEmbedded == 1);
+    REQUIRE (dawFile.existsAsFile());
+
+    // Verify ZIP archive structure.
+    {
+        juce::ZipFile zip (dawFile);
+        CHECK (zip.getIndexOfFileName ("metadata.xml", true) >= 0);
+        CHECK (zip.getIndexOfFileName ("project.xml", true) >= 0);
+        bool hasAudioEntry = false;
+        for (int i = 0; i < zip.getNumEntries(); ++i)
+            if (zip.getEntry (i)->filename.startsWith ("audio/"))
+                hasAudioEntry = true;
+        CHECK (hasAudioEntry);
+    }
+
+    // Import into a clean ProjectModel.
+    ProjectModel dst;
+    const auto imp = dawproject::importDawProject (dst, dawFile, extractDir);
+    REQUIRE (imp.ok);
+    CHECK (imp.tracksImported == 4);
+    CHECK (imp.audioClipsImported == 1);
+    CHECK (imp.midiClipsImported == 1);
+    CHECK (imp.audioFilesExtracted == 1);
+
+    CHECK (dst.getProjectMetadata().title == "Studio Session");
+    CHECK (dst.getProjectMetadata().artist == "Dish Soap Artist");
+    CHECK (dst.getMasterGainDb() == Approx (-1.5f).margin (0.05f));
+    CHECK (dst.tempoMap().bpmAtQuarter (0.0) == Approx (128.0));
+    CHECK (dst.tempoMap().bpmAtQuarter (8.0) == Approx (140.0));
+    CHECK (dst.timeSignatureMap().atQuarter (0.0).num == 4);
+    CHECK (dst.timeSignatureMap().atQuarter (8.0).num == 3);
+    REQUIRE (dst.state.getChildWithName (ids::Markers).getNumChildren() == 2);
+
+    REQUIRE (dst.tracks().getNumChildren() == 4);
+    const auto impGtr   = dst.tracks().getChild (0);
+    const auto impSynth = dst.tracks().getChild (1);
+    const auto impBus   = dst.tracks().getChild (2);
+    const auto impRev   = dst.tracks().getChild (3);
+    CHECK (impGtr[ids::name].toString() == "Lead Guitar");
+    CHECK (impGtr[ids::kind].toString() == "audio");
+    CHECK (ProjectModel::getTrackGainDb (impGtr) == Approx (-3.0f).margin (0.05f));
+    CHECK (ProjectModel::getTrackPan (impGtr) == Approx (-0.5f).margin (0.01f));
+    CHECK ((juce::uint32) (int) impGtr[ids::colour] == 0xFFE86A58u);
+    CHECK (ProjectModel::getTrackOutput (impGtr) == impBus[ids::id].toString());
+    REQUIRE (ProjectModel::getSends (impGtr).getNumChildren() == 1);
+    CHECK (ProjectModel::getSends (impGtr).getChild (0)[ids::dest].toString() == impRev[ids::id].toString());
+    CHECK ((float) ProjectModel::getSends (impGtr).getChild (0)[ids::level] == Approx (-9.0f).margin (0.05f));
+
+    // Audio clip + extracted file + fades + automation.
+    REQUIRE (impGtr.getChildWithName (ids::Clips).getNumChildren() == 1);
+    const auto impAudioClip = impGtr.getChildWithName (ids::Clips).getChild (0);
+    const auto impAudioSrc  = dst.getSourceById (impAudioClip[ids::contentRef].toString());
+    REQUIRE (impAudioSrc.isValid());
+    CHECK (juce::File (impAudioSrc[ids::file].toString()).existsAsFile());
+    CHECK (dst.clipOffsetSeconds (impAudioClip) == Approx (0.25).margin (0.01));
+    CHECK (dst.clipFadeInSeconds (impAudioClip) == Approx (0.1).margin (0.01));
+    CHECK (dst.clipFadeOutSeconds (impAudioClip) == Approx (0.2).margin (0.01));
+    CHECK (ProjectModel::getLane (impGtr, ids::gainDb).getNumChildren() == 2);
+    CHECK (ProjectModel::getLane (impGtr, ids::pan).getNumChildren() == 2);
+
+    // MIDI track + notes + channels.
+    CHECK (impSynth[ids::kind].toString() == "midi");
+    CHECK (ProjectModel::getTrackMute (impSynth));
+    REQUIRE (impSynth.getChildWithName (ids::Clips).getNumChildren() == 1);
+    const auto impMidiClip = impSynth.getChildWithName (ids::Clips).getChild (0);
+    const auto impMidiSrc  = dst.getSourceById (impMidiClip[ids::contentRef].toString());
+    const auto impNotes    = ProjectModel::getNotes (impMidiSrc);
+    REQUIRE (impNotes.getNumChildren() == 2);
+    CHECK ((int) impNotes.getChild (0)[ids::note] == 60);
+    CHECK (ProjectModel::getNoteChannel (impNotes.getChild (0)) == 1);
+    CHECK ((int) impNotes.getChild (1)[ids::note] == 67);
+    CHECK (ProjectModel::getNoteChannel (impNotes.getChild (1)) == 3);
+
+    tmp.deleteRecursively();
+}
+
+TEST_CASE ("DAWproject import handles Warps, decibel units, folder tracks, and blocks Zip-Slip traversal",
+           "[dawproject][interop][security]")
+{
+    const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                         .getNonexistentChildFile ("dishsoap-dawproject-interop", "");
+    tmp.createDirectory();
+    const auto wavFile    = tmp.getChildFile ("loop.wav");
+    const auto dawFile    = tmp.getChildFile ("thirdparty.dawproject");
+    const auto extractDir = tmp.getChildFile ("extracted");
+
+    {
+        juce::AudioBuffer<float> audio (2, 1024);
+        audio.clear();
+        REQUIRE (writeWav (audio, 44100.0, wavFile, 16));
+    }
+
+    const juce::String thirdPartyXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<Project version=\"1.0\">"
+        "  <Transport>"
+        "    <Tempo id=\"t0\" unit=\"bpm\" value=\"110.0\"/>"
+        "    <TimeSignature id=\"ts0\" numerator=\"4\" denominator=\"4\"/>"
+        "  </Transport>"
+        "  <Structure>"
+        "    <Track id=\"f1\" name=\"Drums Folder\" contentType=\"tracks\">"
+        "      <Track id=\"tr1\" name=\"Drum Loop\" contentType=\"audio\">"
+        "        <Channel id=\"c1\" role=\"regular\" audioChannels=\"2\">"
+        "          <Volume id=\"v1\" unit=\"decibel\" value=\"-6.0\"/>"
+        "          <Pan id=\"p1\" min=\"-1.0\" max=\"1.0\" value=\"0.25\"/>"
+        "        </Channel>"
+        "      </Track>"
+        "    </Track>"
+        "  </Structure>"
+        "  <Arrangement id=\"a1\">"
+        "    <Lanes timeUnit=\"beats\">"
+        "      <Lanes track=\"tr1\">"
+        "        <Clips>"
+        "          <Clip time=\"2.0\" duration=\"4.0\" name=\"Warped Loop\">"
+        "            <Warps contentTimeUnit=\"seconds\">"
+        "              <Audio channels=\"2\" sampleRate=\"44100\" duration=\"2.0\">"
+        "                <File path=\"audio/loop.wav\" external=\"false\"/>"
+        "              </Audio>"
+        "            </Warps>"
+        "          </Clip>"
+        "          <Clip time=\"6.0\" duration=\"2.0\" name=\"Traversal Attack\">"
+        "            <Audio channels=\"2\" sampleRate=\"44100\" duration=\"1.0\">"
+        "              <File path=\"../../evil.wav\" external=\"false\"/>"
+        "            </Audio>"
+        "          </Clip>"
+        "        </Clips>"
+        "      </Lanes>"
+        "    </Lanes>"
+        "  </Arrangement>"
+        "</Project>";
+
+    {
+        juce::ZipFile::Builder builder;
+        const auto now = juce::Time::getCurrentTime();
+        builder.addEntry (std::make_unique<juce::MemoryInputStream> (
+            thirdPartyXml.toRawUTF8(), thirdPartyXml.getNumBytesAsUTF8(), true),
+            5, "project.xml", now);
+        builder.addFile (wavFile, 0, "audio/loop.wav");
+        builder.addFile (wavFile, 0, "../../evil.wav");
+        juce::FileOutputStream out (dawFile);
+        REQUIRE (out.openedOk());
+        REQUIRE (builder.writeToStream (out, nullptr));
+    }
+
+    ProjectModel dst;
+    const auto imp = dawproject::importDawProject (dst, dawFile, extractDir);
+    REQUIRE (imp.ok);
+    CHECK (imp.tracksImported == 1);
+    CHECK (imp.audioClipsImported == 1);   // malicious traversal clip skipped!
+    CHECK (imp.audioFilesExtracted == 1);
+    CHECK_FALSE (tmp.getParentDirectory().getChildFile ("evil.wav").existsAsFile());
+
+    // Folder + child audio track with decibel volume & signed pan.
+    REQUIRE (dst.tracks().getNumChildren() == 2);
+    CHECK (dst.tracks().getChild (0)[ids::kind].toString() == "folder");
+    const auto drumTrack = dst.tracks().getChild (1);
+    CHECK (ProjectModel::getTrackFolder (drumTrack) == dst.tracks().getChild (0)[ids::id].toString());
+    CHECK (ProjectModel::getTrackGainDb (drumTrack) == Approx (-6.0f).margin (0.05f));
+    CHECK (ProjectModel::getTrackPan (drumTrack) == Approx (0.25f).margin (0.01f));
+
+    // Corrupt archive fails cleanly without touching existing model state.
+    const auto badFile = tmp.getChildFile ("corrupt.dawproject");
+    badFile.replaceWithText ("not a zip file");
+    const auto badRes = dawproject::importDawProject (dst, badFile, extractDir);
+    CHECK_FALSE (badRes.ok);
+    CHECK (dst.tracks().getNumChildren() == 2);
+
+    tmp.deleteRecursively();
 }

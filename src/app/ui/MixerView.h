@@ -82,9 +82,15 @@ namespace dishsoap
             int deviceChannel = 0;   // physical channel index, stable across enabled-mask changes
             juce::String name;
         };
-        // Current active device inputs, supplied by the host. Keeping
-        // device ownership out of the mixer preserves the UI/model boundary.
+        struct MidiOutputInfo
+        {
+            juce::String identifier;
+            juce::String name;
+        };
+        // Current active device inputs / MIDI outputs, supplied by the host.
+        // Keeping device ownership out of the mixer preserves the UI/model boundary.
         std::function<std::vector<InputChannelInfo>()> getInputChannels;
+        std::function<std::vector<MidiOutputInfo>()>   getMidiOutputs;
 
         // Clicking a lit clip indicator clears the engine's latch. Routed out
         // through the host because updateMeters only sees a const engine.

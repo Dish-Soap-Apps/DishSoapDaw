@@ -135,6 +135,8 @@ namespace dishsoap
         dragRollRight = {};
         compDragTake = {};
         groupMoveOrig.clear();
+        groupEditOrig.clear();
+        groupRollPairs.clear();
         dragTrackIndex = -1;
         trackDropIndex = -1;
         trackDropBus.clear();
@@ -1764,14 +1766,26 @@ namespace dishsoap
                 default: break;
             }
 
-            // Remember every selected clip's start so a group move shifts them
-            // all by the same amount.
+            // Capture phase-locked EditGroup peer snapshots for every clip drag
+            // mode so multi-mic recordings move, trim, roll, stretch, and fade
+            // in exact sample-locked unison.
+            groupEditOrig.clear();
+            groupRollPairs.clear();
             if (dragMode == Drag::clipMove)
             {
                 groupMoveOrig.clear();
+                auto appendMoveClip = [&] (const ValueTree& c)
+                {
+                    if (! c.isValid()) return;
+                    for (const auto& existing : groupMoveOrig)
+                        if (existing.first == c) return;
+                    groupMoveOrig.push_back ({ c, model.clipStartSeconds (c) });
+                };
                 for (auto& c : selectedClips)
-                    if (c.isValid())
-                        groupMoveOrig.push_back ({ c, model.clipStartSeconds (c) });
+                    for (auto peer : model.findEditGroupPeerClips (c))
+                        appendMoveClip (peer);
+                for (auto peer : model.findEditGroupPeerClips (hit.clip))
+                    appendMoveClip (peer);
 
                 // A visible transient close to the grab point becomes the
                 // clip's sync anchor. The boundary remains the anchor elsewhere,
@@ -1791,6 +1805,43 @@ namespace dishsoap
                             dragSnapAnchorIsTransient = true;
                         }
                     }
+                }
+            }
+            else if (dragMode == Drag::clipTrimL || dragMode == Drag::clipTrimR
+                     || dragMode == Drag::clipStretchL || dragMode == Drag::clipStretchR
+                     || dragMode == Drag::clipFadeIn || dragMode == Drag::clipFadeOut)
+            {
+                for (auto peer : model.findEditGroupPeerClips (hit.clip))
+                {
+                    if (! peer.isValid()) continue;
+                    GroupEditOrig snap;
+                    snap.clip        = peer;
+                    snap.origCopy    = peer.createCopy();
+                    snap.origStart   = model.clipStartSeconds (peer);
+                    snap.origLength  = model.clipLengthSeconds (peer);
+                    snap.origOffset  = model.clipOffsetSeconds (peer);
+                    snap.origStretch = ProjectModel::getClipStretchRatio (peer);
+                    snap.origLooping = ProjectModel::getClipLooping (peer);
+                    groupEditOrig.push_back (std::move (snap));
+                }
+            }
+            else if (dragMode == Drag::clipRoll && dragRollLeft.isValid() && dragRollRight.isValid())
+            {
+                groupRollPairs.push_back ({ dragRollLeft, dragRollRight });
+                const auto leaderTrack = dragRollLeft.getParent().getParent();
+                for (auto peerTrack : model.activeEditGroupPeers (leaderTrack, false))
+                {
+                    if (peerTrack == leaderTrack) continue;
+                    ValueTree peerL, peerR;
+                    for (auto c : peerTrack.getChildWithName (ids::Clips))
+                    {
+                        const double cs = model.clipStartSeconds (c);
+                        const double ce = cs + model.clipLengthSeconds (c);
+                        if (std::abs (ce - dragRollBoundary) <= 2.0e-3) peerL = c;
+                        if (std::abs (cs - dragRollBoundary) <= 2.0e-3) peerR = c;
+                    }
+                    if (peerL.isValid() && peerR.isValid())
+                        groupRollPairs.push_back ({ peerL, peerR });
                 }
             }
             repaint();
@@ -1822,13 +1873,21 @@ namespace dishsoap
                 return;
             }
 
-            // Comp-takes badge: expand/collapse the track's take lanes.
+            // Comp-takes badge: expand/collapse the track's take lanes
+            // (synced across active comp-linked EditGroup peers).
             if (auto tb = TimelineHeaderLayout::hit (headerLayoutInput (*row), TimelineHeaderLayout::Part::takes);
                 ! tb.isEmpty() && tb.contains (e.position))
             {
+                const auto track = model.tracks().getChild (row->trackIndex);
                 const auto trackId = trackIdForIndex (row->trackIndex);
-                if (takesExpanded.count (trackId)) takesExpanded.erase (trackId);
-                else                               takesExpanded.insert (trackId);
+                const bool expand = takesExpanded.count (trackId) == 0;
+                for (const auto& peer : model.activeEditGroupPeers (track, true))
+                {
+                    const auto pid = peer[ids::id].toString();
+                    if (pid.isEmpty()) continue;
+                    if (expand) takesExpanded.insert (pid);
+                    else        takesExpanded.erase (pid);
+                }
                 repaint();
                 return;
             }
@@ -2291,7 +2350,16 @@ namespace dishsoap
                 const auto snapped = snapTimeMagneticResult (
                     dragRollBoundary + dt, noSnap, {}, true);
                 dragSnapKind = snapped.kind;
-                model.rollClipBoundary (dragRollLeft, dragRollRight, snapped.time);
+                if (groupRollPairs.size() > 1)
+                {
+                    for (auto& pr : groupRollPairs)
+                        if (pr.first.isValid() && pr.second.isValid())
+                            model.rollClipBoundary (pr.first, pr.second, snapped.time);
+                }
+                else
+                {
+                    model.rollClipBoundary (dragRollLeft, dragRollRight, snapped.time);
+                }
                 break;
             }
 
@@ -2371,10 +2439,45 @@ namespace dishsoap
                     ? (mappedOffset - dragOrigOffset) / delta : baseSlope;
                 delta = jlimit (-maxReveal, dragOrigLength - 0.05,
                                 delta + (snappedOffset - mappedOffset) / jmax (1.0e-6, sourcePerOutput));
-                newStart = dragOrigStart + delta;
 
-                model.trimClip (dragClip, newStart, dragOrigLength - delta,
-                                offsetForDelta (delta));
+                // Phase-locked multi-track trim: clamp `delta` against the
+                // tightest valid bound across every EditGroup peer, then apply
+                // the EXACT same delta to all peers so phase lock never drifts.
+                if (groupEditOrig.size() > 1)
+                {
+                    double minDelta = -maxReveal;
+                    double maxDelta = dragOrigLength - 0.05;
+                    for (const auto& peer : groupEditOrig)
+                    {
+                        if (! peer.clip.isValid()) continue;
+                        const double pProbe = jmin (0.01, jmax (1.0e-4, peer.origLength * 0.5));
+                        const double pSrc = model.clipSourceOffsetAtOutput (peer.origCopy, pProbe) - peer.origOffset;
+                        const double pSlope = pSrc > 1.0e-9 ? pSrc / pProbe : 1.0;
+                        const double pReveal = peer.origOffset > 0.0
+                            ? jmin (peer.origStart, peer.origOffset / jmax (1.0e-6, pSlope)) : 0.0;
+                        minDelta = jmax (minDelta, -pReveal);
+                        maxDelta = jmin (maxDelta, peer.origLength - 0.05);
+                    }
+                    delta = jlimit (minDelta, maxDelta, delta);
+                    for (auto& peer : groupEditOrig)
+                    {
+                        if (! peer.clip.isValid()) continue;
+                        const double pProbe = jmin (0.01, jmax (1.0e-4, peer.origLength * 0.5));
+                        const double pSrc = model.clipSourceOffsetAtOutput (peer.origCopy, pProbe) - peer.origOffset;
+                        const double pSlope = pSrc > 1.0e-9 ? pSrc / pProbe : 1.0;
+                        const double pOffset = delta >= 0.0
+                            ? model.clipSourceOffsetAtOutput (peer.origCopy, delta)
+                            : jmax (0.0, peer.origOffset + delta * pSlope);
+                        model.trimClip (peer.clip, peer.origStart + delta,
+                                        peer.origLength - delta, pOffset);
+                    }
+                }
+                else
+                {
+                    newStart = dragOrigStart + delta;
+                    model.trimClip (dragClip, newStart, dragOrigLength - delta,
+                                    offsetForDelta (delta));
+                }
                 break;
             }
 
@@ -2414,7 +2517,30 @@ namespace dishsoap
                 }
                 dragAutoLooped = makeLoop;
 
-                model.trimClip (dragClip, dragOrigStart, newEnd - dragOrigStart, dragOrigOffset);
+                if (groupEditOrig.size() > 1)
+                {
+                    double deltaEnd = newEnd - (dragOrigStart + dragOrigLength);
+                    for (const auto& peer : groupEditOrig)
+                        if (peer.clip.isValid())
+                            deltaEnd = jmax (deltaEnd, 0.05 - peer.origLength);
+                    for (auto& peer : groupEditOrig)
+                    {
+                        if (! peer.clip.isValid()) continue;
+                        if (! peer.origLooping)
+                        {
+                            if (makeLoop && ! ProjectModel::getClipLooping (peer.clip))
+                                model.setClipLoopLengthSeconds (peer.clip, peer.origLength);
+                            else if (! makeLoop && ProjectModel::getClipLooping (peer.clip))
+                                model.setClipLoopEnabled (peer.clip, false);
+                        }
+                        model.trimClip (peer.clip, peer.origStart,
+                                        peer.origLength + deltaEnd, peer.origOffset);
+                    }
+                }
+                else
+                {
+                    model.trimClip (dragClip, dragOrigStart, newEnd - dragOrigStart, dragOrigOffset);
+                }
                 break;
             }
 
@@ -2430,8 +2556,20 @@ namespace dishsoap
                                             snapped.time);
                 const double newLen = newEnd - dragOrigStart;
                 const double mult   = newLen / jmax (1.0e-6, dragOrigLength);
-                model.setClipLengthSeconds (dragClip, newLen, &model.undo);
-                model.setClipStretchRatio  (dragClip, dragOrigStretch * mult);
+                if (groupEditOrig.size() > 1)
+                {
+                    for (auto& peer : groupEditOrig)
+                    {
+                        if (! peer.clip.isValid()) continue;
+                        model.setClipLengthSeconds (peer.clip, jmax (0.05, peer.origLength * mult), &model.undo);
+                        model.setClipStretchRatio  (peer.clip, peer.origStretch * mult);
+                    }
+                }
+                else
+                {
+                    model.setClipLengthSeconds (dragClip, newLen, &model.undo);
+                    model.setClipStretchRatio  (dragClip, dragOrigStretch * mult);
+                }
                 break;
             }
 
@@ -2447,23 +2585,55 @@ namespace dishsoap
                                                 snapped.time);
                 const double newLen = oldRight - newStart;
                 const double mult   = newLen / jmax (1.0e-6, dragOrigLength);
-                model.setClipStartSeconds  (dragClip, newStart, &model.undo);
-                model.setClipLengthSeconds (dragClip, newLen,   &model.undo);
-                model.setClipStretchRatio  (dragClip, dragOrigStretch * mult);
+                if (groupEditOrig.size() > 1)
+                {
+                    for (auto& peer : groupEditOrig)
+                    {
+                        if (! peer.clip.isValid()) continue;
+                        const double pRight = peer.origStart + peer.origLength;
+                        const double pLen   = jmax (0.05, peer.origLength * mult);
+                        const double pStart = jmax (0.0, pRight - pLen);
+                        model.setClipStartSeconds  (peer.clip, pStart, &model.undo);
+                        model.setClipLengthSeconds (peer.clip, pRight - pStart, &model.undo);
+                        model.setClipStretchRatio  (peer.clip, peer.origStretch * mult);
+                    }
+                }
+                else
+                {
+                    model.setClipStartSeconds  (dragClip, newStart, &model.undo);
+                    model.setClipLengthSeconds (dragClip, newLen,   &model.undo);
+                    model.setClipStretchRatio  (dragClip, dragOrigStretch * mult);
+                }
                 break;
             }
 
             case Drag::clipFadeIn:
-                model.setClipFades (dragClip,
-                                    jlimit (0.0, model.clipLengthSeconds (dragClip), dragOrigFadeIn + dt),
-                                    model.clipFadeOutSeconds (dragClip));
+            {
+                const double fadeIn = jlimit (0.0, model.clipLengthSeconds (dragClip), dragOrigFadeIn + dt);
+                if (groupEditOrig.size() > 1)
+                    for (auto& peer : groupEditOrig)
+                        if (peer.clip.isValid())
+                            model.setClipFades (peer.clip,
+                                                jmin (fadeIn, model.clipLengthSeconds (peer.clip)),
+                                                model.clipFadeOutSeconds (peer.clip));
+                else
+                    model.setClipFades (dragClip, fadeIn, model.clipFadeOutSeconds (dragClip));
                 break;
+            }
 
             case Drag::clipFadeOut:
-                model.setClipFades (dragClip,
-                                    model.clipFadeInSeconds (dragClip),
-                                    jlimit (0.0, model.clipLengthSeconds (dragClip), dragOrigFadeOut - dt));
+            {
+                const double fadeOut = jlimit (0.0, model.clipLengthSeconds (dragClip), dragOrigFadeOut - dt);
+                if (groupEditOrig.size() > 1)
+                    for (auto& peer : groupEditOrig)
+                        if (peer.clip.isValid())
+                            model.setClipFades (peer.clip,
+                                                model.clipFadeInSeconds (peer.clip),
+                                                jmin (fadeOut, model.clipLengthSeconds (peer.clip)));
+                else
+                    model.setClipFades (dragClip, model.clipFadeInSeconds (dragClip), fadeOut);
                 break;
+            }
 
             case Drag::autoPoint:
             {
@@ -2738,11 +2908,17 @@ namespace dishsoap
                 orig.isValid() && model.tracks().indexOf (dragClip.getParent().getParent()) != dragOrigTrack)
                 model.applyAutoCrossfades (orig);
 
-            // Group move: refresh every track that had a selected clip on it.
+            // Group move / trim / stretch / roll: refresh every affected peer track.
             if (dragMode == Drag::clipMove && groupMoveOrig.size() > 1)
                 for (auto& pr : groupMoveOrig)
                     if (pr.first.isValid())
                         model.applyAutoCrossfades (pr.first.getParent().getParent());
+            for (auto& peer : groupEditOrig)
+                if (peer.clip.isValid())
+                    model.applyAutoCrossfades (peer.clip.getParent().getParent());
+            for (auto& pr : groupRollPairs)
+                if (pr.first.isValid())
+                    model.applyAutoCrossfades (pr.first.getParent().getParent());
         }
 
         if (dragMode == Drag::clipTrimR && dragAutoLooped && ! dragOrigLooping && onStatus)
@@ -3719,7 +3895,8 @@ namespace dishsoap
                                 clipEnvelopeClip = ValueTree();
                                 clipEnvelopeParam.clear();
                             }
-                            model.removeClip (clip);
+                            for (auto tr : model.removeClipWithEditGroup (clip))
+                                model.applyAutoCrossfades (tr);
                             break;
                     case 6: if (auto right = model.splitClip (clip, playheadSeconds); right.isValid())
                                 selectOnlyClip (right);
@@ -4154,6 +4331,41 @@ namespace dishsoap
                                     currentFolder == folderId);
             }
         m.addSubMenu ("Place in folder", folderMenu);
+
+        std::vector<String> editGroupIds;
+        if (kind == "audio" || kind == "midi")
+        {
+            PopupMenu groupMenu;
+            const auto currentGroupId = ProjectModel::getTrackEditGroup (track);
+            groupMenu.addItem (200, "None (ungrouped)", true, currentGroupId.isEmpty());
+            for (const auto eg : model.editGroups())
+            {
+                const auto gid = eg[ids::id].toString();
+                editGroupIds.push_back (gid);
+                const bool on = ProjectModel::isEditGroupEnabled (eg);
+                groupMenu.addItem (201 + (int) editGroupIds.size() - 1,
+                                   eg[ids::name].toString() + (on ? String() : String (" (suspended)")),
+                                   true, currentGroupId == gid);
+            }
+            groupMenu.addSeparator();
+            groupMenu.addItem (290, "New Edit & Comp Group");
+            if (auto curGroup = model.getEditGroupById (currentGroupId); curGroup.isValid())
+            {
+                groupMenu.addSeparator();
+                groupMenu.addItem (291, "Group Active (Enabled)", true,
+                                   ProjectModel::isEditGroupEnabled (curGroup));
+                groupMenu.addItem (292, "Link Editing (Split / Trim / Move / Warp)", true,
+                                   ProjectModel::isEditGroupEditLinked (curGroup));
+                groupMenu.addItem (293, "Link Comping (Takes / Quick-Swipe)", true,
+                                   ProjectModel::isEditGroupCompLinked (curGroup));
+                groupMenu.addItem (294, "Phase-Lock Alignment", true,
+                                   ProjectModel::isEditGroupPhaseLocked (curGroup));
+                groupMenu.addSeparator();
+                groupMenu.addItem (295, "Delete Edit Group");
+            }
+            m.addSubMenu ("Edit & Comp Group", groupMenu);
+        }
+
         if (kind != "folder")
             m.addItem (3, juce::String::fromUTF8 ("Modulation\xE2\x80\xA6"));
         m.addSeparator();
@@ -4176,7 +4388,7 @@ namespace dishsoap
         }
 
         m.showMenuAsync (PopupMenu::Options(),
-            [this, track, cols, folderIds] (int r) mutable
+            [this, track, cols, folderIds, editGroupIds] (int r) mutable
             {
                 if (r == 7)
                 {
@@ -4233,6 +4445,39 @@ namespace dishsoap
                     model.setTrackFolder (track, r == 100 ? String()
                                                            : folderIds[(size_t) (r - 101)]);
                     repaint();
+                }
+                else if (r == 200 || (r >= 201 && r < 201 + (int) editGroupIds.size()))
+                {
+                    model.undo.beginNewTransaction ("Assign edit group");
+                    model.setTrackEditGroup (track, r == 200 ? String()
+                                                             : editGroupIds[(size_t) (r - 201)]);
+                    repaint();
+                }
+                else if (r == 290)
+                {
+                    auto group = model.addEditGroup ({});
+                    if (group.isValid())
+                        model.setTrackEditGroup (track, group[ids::id].toString());
+                    repaint();
+                }
+                else if (r >= 291 && r <= 295)
+                {
+                    if (auto cur = model.getEditGroupById (ProjectModel::getTrackEditGroup (track)); cur.isValid())
+                    {
+                        if (r == 295)
+                        {
+                            model.removeEditGroup (cur);
+                        }
+                        else
+                        {
+                            model.undo.beginNewTransaction ("Edit group settings");
+                            if (r == 291) model.setEditGroupEnabled   (cur, ! ProjectModel::isEditGroupEnabled (cur));
+                            if (r == 292) model.setEditGroupLinkEdit  (cur, ! ProjectModel::isEditGroupEditLinked (cur));
+                            if (r == 293) model.setEditGroupLinkComp  (cur, ! ProjectModel::isEditGroupCompLinked (cur));
+                            if (r == 294) model.setEditGroupPhaseLock (cur, ! ProjectModel::isEditGroupPhaseLocked (cur));
+                        }
+                        repaint();
+                    }
                 }
                 else if (r == 1)
                 {
@@ -4350,7 +4595,12 @@ namespace dishsoap
         {
             model.undo.beginNewTransaction ("Delete clips");
             juce::Array<juce::ValueTree> tracks;
+            juce::Array<juce::ValueTree> toDelete;
             for (auto& cp : selectedClips)
+                for (auto peer : model.findEditGroupPeerClips (cp))
+                    if (peer.isValid() && ! toDelete.contains (peer))
+                        toDelete.add (peer);
+            for (auto& cp : toDelete)
                 if (cp.isValid())
                 {
                     auto tr = cp.getParent().getParent();
@@ -4367,12 +4617,11 @@ namespace dishsoap
         if (selectedClip.isValid())
         {
             model.undo.beginNewTransaction ("Delete clip");
-            auto track = selectedClip.getParent().getParent();
-            model.removeClip (selectedClip);
+            auto affected = model.removeClipWithEditGroup (selectedClip);
             selectedClip = ValueTree();
             selectedClips.clearQuick();
-            if (track.isValid())
-                model.applyAutoCrossfades (track);
+            for (auto& tr : affected)
+                model.applyAutoCrossfades (tr);
         }
     }
 
@@ -4413,16 +4662,22 @@ namespace dishsoap
                 model.undo.beginNewTransaction ("Erase clip");
                 // Erasing the clip you had selected must clear the selection
                 // too, or later edits act on a dead handle.
-                selectedClips.removeAllInstancesOf (clip);
-                if (selectedClip == clip) selectedClip = ValueTree();
-                model.removeClip (clip);
+                for (auto peer : model.findEditGroupPeerClips (clip))
+                {
+                    selectedClips.removeAllInstancesOf (peer);
+                    if (selectedClip == peer) selectedClip = ValueTree();
+                }
+                for (auto tr : model.removeClipWithEditGroup (clip))
+                    model.applyAutoCrossfades (tr);
                 return true;
             }
 
             case Tool::mute:
             {
                 model.undo.beginNewTransaction ("Mute clip");
-                model.setClipMuted (clip, ! ProjectModel::getClipMuted (clip));
+                const bool targetMuted = ! ProjectModel::getClipMuted (clip);
+                for (auto peer : model.findEditGroupPeerClips (clip))
+                    model.setClipMuted (peer, targetMuted);
                 return true;
             }
 
@@ -4729,10 +4984,22 @@ namespace dishsoap
                                    : option.quarters;
         };
 
+        juce::Array<ValueTree> nudgeTargets;
+        auto addNudgeTarget = [&] (const ValueTree& c)
+        {
+            for (auto peer : model.findEditGroupPeerClips (c))
+                if (peer.isValid() && ! nudgeTargets.contains (peer))
+                    nudgeTargets.add (peer);
+        };
         if (selectedClips.size() > 1)
+            for (const auto& c : selectedClips) addNudgeTarget (c);
+        else if (selectedClip.isValid())
+            addNudgeTarget (selectedClip);
+
+        if (nudgeTargets.size() > 1)
         {
             double minQ = std::numeric_limits<double>::max();
-            for (const auto& c : selectedClips)
+            for (const auto& c : nudgeTargets)
                 if (c.isValid())
                     minQ = jmin (minQ, model.secondsToBeats (model.clipStartSeconds (c)));
             if (minQ == std::numeric_limits<double>::max())
@@ -4743,7 +5010,7 @@ namespace dishsoap
 
             model.undo.beginNewTransaction ("Nudge clips");
             juce::Array<ValueTree> touched;
-            for (auto& c : selectedClips)
+            for (auto& c : nudgeTargets)
             {
                 if (! c.isValid()) continue;
                 const double q = model.secondsToBeats (model.clipStartSeconds (c));
@@ -5306,14 +5573,44 @@ namespace dishsoap
                         headerPart (row, Part::name).toNearestInt(),
                         Justification::centredLeft);
 
-            // Second line: the track's kind, unless a badge has something to say.
+            // Second line: the track's kind, plus a compact edit-group badge when grouped.
             if (const auto kindArea = headerPart (row, Part::kind); ! kindArea.isEmpty())
             {
+                const auto kindText = kind == "audio" ? String ("Audio") : kind == "midi" ? String ("MIDI")
+                    : kind.isEmpty() ? String() : kind.substring (0, 1).toUpperCase() + kind.substring (1);
                 g.setColour (c::dim);
                 g.setFont (theme::type::ui (11.0f));
-                g.drawText (kind == "audio" ? String ("Audio") : kind == "midi" ? String ("MIDI")
-                              : kind.isEmpty() ? String() : kind.substring (0, 1).toUpperCase() + kind.substring (1),
-                            kindArea.toNearestInt(), Justification::centredLeft);
+                g.drawText (kindText, kindArea.toNearestInt(), Justification::centredLeft);
+
+                if (const auto gid = ProjectModel::getTrackEditGroup (track); gid.isNotEmpty())
+                {
+                    if (const auto eg = model.getEditGroupById (gid); eg.isValid())
+                    {
+                        const int groupIdx = model.editGroups().indexOf (eg) + 1;
+                        const bool active = ProjectModel::isEditGroupEnabled (eg);
+                        const auto label = "G" + String (juce::jmax (1, groupIdx));
+                        auto badge = Rectangle<float> (
+                            kindArea.getX() + 34.0f, kindArea.getY() + 1.0f,
+                            22.0f, jmax (11.0f, kindArea.getHeight() - 2.0f));
+                        if (badge.getRight() <= kindArea.getRight())
+                        {
+                            if (active)
+                            {
+                                g.setColour (c::accent2.withAlpha (0.85f));
+                                g.fillRoundedRectangle (badge, 3.0f);
+                                g.setColour (c::accentInk);
+                            }
+                            else
+                            {
+                                g.setColour (c::line);
+                                g.drawRoundedRectangle (badge, 3.0f, 1.0f);
+                                g.setColour (c::dim);
+                            }
+                            g.setFont (theme::type::ui (8.5f, true));
+                            g.drawText (label, badge.toNearestInt(), Justification::centred);
+                        }
+                    }
+                }
             }
             if (const auto frz = headerPart (row, Part::frozenBadge); frozen && ! frz.isEmpty())
             {

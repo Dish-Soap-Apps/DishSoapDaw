@@ -628,6 +628,18 @@ namespace dishsoap
         juce::Point<float> marqueeStart;
         juce::Rectangle<float> marqueeRect;
         std::vector<std::pair<juce::ValueTree, double>> groupMoveOrig;   // start-times at drag begin
+        struct GroupEditOrig
+        {
+            juce::ValueTree clip;
+            juce::ValueTree origCopy;
+            double origStart   = 0.0;
+            double origLength  = 0.0;
+            double origOffset  = 0.0;
+            double origStretch = 1.0;
+            bool   origLooping = false;
+        };
+        std::vector<GroupEditOrig> groupEditOrig;
+        std::vector<std::pair<juce::ValueTree, juce::ValueTree>> groupRollPairs;
         bool clipSelected (const juce::ValueTree& c) const { return c == selectedClip || selectedClips.indexOf (c) >= 0; }
         void updateMarqueeSelection (const juce::Rectangle<float>&);
 

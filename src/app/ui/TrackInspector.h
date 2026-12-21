@@ -218,6 +218,14 @@ namespace dishsoap
             soloButton.onClick = [this] { if (track.isValid()) { model.undo.beginNewTransaction ("Solo"); model.setTrackSolo  (track, soloButton.getToggleState()); } };
             armButton.onClick  = [this] { if (track.isValid()) { model.undo.beginNewTransaction ("Arm");  model.setTrackArmed (track, armButton.getToggleState()); } };
 
+            addAndMakeVisible (hwInsertButton);
+            hwInsertButton.setTooltip ("Hardware I/O (outboard audio insert & external MIDI output)");
+            hwInsertButton.onClick = [this]
+            {
+                if (track.isValid() && onOpenHardwareInsert)
+                    onOpenHardwareInsert (track);
+            };
+
             model.state.addListener (this);
             showControls (false);
         }
@@ -272,6 +280,7 @@ namespace dishsoap
                             const juce::PluginDescription&, std::function<void()>)> onPluginPicked;
         std::function<void (juce::ValueTree, const juce::PluginDescription&)> onPluginDropped;
         std::function<void (juce::ValueTree, juce::File)> onPresetDropped;
+        std::function<void (juce::ValueTree)> onOpenHardwareInsert;
 
         void showPluginCatalogue (juce::String slot)
         {
@@ -700,14 +709,16 @@ namespace dishsoap
 
             strip.removeFromTop (s::sm);
 
-            // Mute / Solo / Arm row.
+            // Mute / Solo / Arm / Hardware I/O row.
             auto btnRow = strip.removeFromTop (rowH);
-            const int bw = 48;
+            const int bw = 44;
             muteButton.setBounds (btnRow.removeFromLeft (bw));
             btnRow.removeFromLeft (s::xs);
             soloButton.setBounds (btnRow.removeFromLeft (bw));
             btnRow.removeFromLeft (s::xs);
             armButton.setBounds  (btnRow.removeFromLeft (bw));
+            if (hwInsertButton.isVisible())
+                hwInsertButton.setBounds (btnRow.removeFromRight (juce::jmin (56, btnRow.getWidth())));
 
             // Slim output level meter spanning the strip.
             strip.removeFromTop (s::sm);
@@ -1015,6 +1026,10 @@ namespace dishsoap
             const bool canArm = on && track.isValid()
                 && (track[ids::kind].toString() == "audio" || track[ids::kind].toString() == "midi");
             armButton.setVisible (canArm);
+            const bool canHw = on && track.isValid()
+                && track[ids::kind].toString() != "vca"
+                && track[ids::kind].toString() != "folder";
+            hwInsertButton.setVisible (canHw);
         }
 
         // Pull the live track state into the controls (no echo back to the model).
@@ -1044,6 +1059,23 @@ namespace dishsoap
             muteButton.setToggleState ((bool) track.getProperty (ids::mute,  false), juce::dontSendNotification);
             soloButton.setToggleState ((bool) track.getProperty (ids::solo,  false), juce::dontSendNotification);
             armButton.setToggleState  ((bool) track.getProperty (ids::armed, false), juce::dontSendNotification);
+            {
+                const auto hw = ProjectModel::getTrackHardwareInsert (track);
+                const auto midiOut = ProjectModel::getTrackMidiOutDevice (track);
+                const bool active = hw.isActive() || midiOut.isNotEmpty();
+                hwInsertButton.setColour (juce::TextButton::buttonColourId,
+                                          active ? theme::colour::accent : theme::colour::surface3);
+                hwInsertButton.setColour (juce::TextButton::textColourOffId,
+                                          active ? theme::colour::accentInk : theme::colour::dim);
+                juce::String tip = "Hardware I/O";
+                if (hw.isActive())
+                    tip += " | Insert: Out " + juce::String (hw.outChannel + 1)
+                         + " -> In " + juce::String (hw.inChannel + 1)
+                         + " (" + juce::String (hw.latencySamples) + " smp PDC)";
+                if (midiOut.isNotEmpty())
+                    tip += " | External MIDI Out active";
+                hwInsertButton.setTooltip (tip);
+            }
         }
 
         // Keep controls + header in sync with external edits (undo, mixer, etc.).
@@ -1053,7 +1085,10 @@ namespace dishsoap
             if (id == ids::name) repaint();
             else if (id == ids::gainDb || id == ids::pan || id == ids::panLeft
                      || id == ids::panRight || id == ids::panMode || id == ids::mute
-                     || id == ids::solo || id == ids::armed || id == ids::trackDelayMs)
+                     || id == ids::solo || id == ids::armed || id == ids::trackDelayMs
+                     || id == ids::hwInsertOn || id == ids::hwInsertOutChannel
+                     || id == ids::hwInsertInChannel || id == ids::hwInsertLatency
+                     || id == ids::midiOutDevice || id == ids::midiOutChannel)
                 syncControls();
         }
         void valueTreeChildAdded   (juce::ValueTree& p, juce::ValueTree&) override        { if (p == ProjectModel::getPlugins (track)) onChainChanged(); }
@@ -1104,7 +1139,8 @@ namespace dishsoap
         ReadoutReset     readoutReset;
         juce::Slider     volSlider, panSlider, panRightSlider, delaySlider;
         juce::Label      dbLabel, panLabel, panRightLabel, delayLabel;
-        juce::TextButton muteButton { "M" }, soloButton { "S" }, armButton { "R" };
+        juce::TextButton muteButton { "M" }, soloButton { "S" }, armButton { "R" },
+                         hwInsertButton { "HW" };
         juce::Rectangle<int> channelHeaderRect, volCapRect, panCapRect,
                              panRightCapRect, delayCapRect, meterRect;
         float level = 0.0f, hold = 0.0f;   // live output meter (peak + slow-decay hold)

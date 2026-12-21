@@ -41,6 +41,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/WelcomePanel.h"
 #include "ui/ExportOptionsPanel.h"
+#include "ui/HardwareInsertPanel.h"
 #include "ui/ExportQueuePanel.h"
 #include "ui/HardwareBouncePanel.h"
 #include "ui/AutoSamplerPanel.h"
@@ -594,11 +595,15 @@ namespace dishsoap
             }
             ExportParams params;
             params.useLoopRegion = options.range == "loop";
-            params.bitDepth = options.format == "wav16" ? 16 : 24;
+            params.bitDepth = options.format == "wav32" ? 32
+                            : (options.format == "wav16" || options.format == "aiff16") ? 16 : 24;
             params.flac = options.format == "flac";
             params.ogg = options.format == "ogg";
+            params.aiff = options.format == "aiff" || options.format == "aiff16";
+            params.mp3 = options.format == "mp3";
             params.oggQuality = 10;
             params.normalize = options.normalize;
+            params.normalizeMode = options.normalize ? NormalizeMode::truePeak : NormalizeMode::off;
             params.tail = options.tail == "none" ? TailMode::none
                         : options.tail == "fixed" ? TailMode::fixedThree : TailMode::autoDetect;
             params.outRate = options.sampleRate;
@@ -1499,6 +1504,11 @@ namespace dishsoap
         {
             loadPresetOntoTrack (track, presetFile);
         };
+        inspector.onOpenHardwareInsert = [this] (juce::ValueTree track)
+        {
+            openHardwareInsertDialog (track);
+        };
+        engine.setExternalMidiSink (&externalMidiOutput);
 
         // Draggable dividers. Drag resizes; double-click collapses/restores.
         addAndMakeVisible (browserResizer);
@@ -1653,6 +1663,13 @@ namespace dishsoap
             focusDevicesForTrack (track);
         };
         mixer.getInputChannels = [this] { return activeInputChannels(); };
+        mixer.getMidiOutputs = [] ()
+        {
+            std::vector<MixerView::MidiOutputInfo> result;
+            for (const auto& info : juce::MidiOutput::getAvailableDevices())
+                result.push_back ({ info.identifier, info.name });
+            return result;
+        };
         mixer.onOpenMasterChain = [this] { focusDevicesForMaster(); };
         mixer.onOpenMasterNativeModule = [this] (ProjectModel::NativeModule module)
         {
@@ -2047,6 +2064,8 @@ namespace dishsoap
                 });
         };
         transportBar.onExportMidi  = [this] { exportMidiInteractive(); };
+        transportBar.onImportDawProject = [this] { importDawProjectInteractive(); };
+        transportBar.onExportDawProject = [this] { exportDawProjectInteractive(); };
         transportBar.onArchiveUnusedMedia = [this] { archiveUnusedProjectMedia(); };
         transportBar.canArchiveUnusedMediaFn = [this]
         {
@@ -2461,6 +2480,7 @@ namespace dishsoap
         keyboardState.removeListener (this);
         model.state.removeListener (this);
         shutdownAudio();            // stops the callback before members die
+        engine.setExternalMidiSink (nullptr);
         pluginStateWatchers.clear(); // detach processor listeners before instances die
         pluginParamWatchers.clear(); // detach parameter listeners before instances die
     }
@@ -2474,6 +2494,7 @@ namespace dishsoap
             settings.setAudioDeviceState (deviceManager.createStateXml());
             updateMonitorRouting();
             updateCueRouting();
+            rebuildEngineState();
             if (auto* device = deviceManager.getCurrentAudioDevice())
                 abletonLink.setOutputLatencySamples (device->getOutputLatencyInSamples());
 
@@ -4467,6 +4488,8 @@ namespace dishsoap
 
         AudioBuffer<float> mainBlock (info.buffer->getArrayOfWritePointers() + mainOffset,
                                       mainChannels, info.startSample, info.numSamples);
+        AudioBuffer<float> deviceOutBlock (info.buffer->getArrayOfWritePointers(),
+                                           outputChannels, info.startSample, info.numSamples);
 
         const int cueOffset = cueOutputOffset.load (std::memory_order_relaxed);
         if (cueOffset >= 0 && cueOffset + 1 < outputChannels
@@ -4475,11 +4498,11 @@ namespace dishsoap
             AudioBuffer<float> cueBlock (
                 info.buffer->getArrayOfWritePointers() + cueOffset,
                 2, info.startSample, info.numSamples);
-            engine.process (mainBlock, &cueBlock);
+            engine.process (mainBlock, &cueBlock, &deviceOutBlock, mainOffset, cueOffset);
         }
         else
         {
-            engine.process (mainBlock);
+            engine.process (mainBlock, nullptr, &deviceOutBlock, mainOffset, -1);
         }
         // The tone is not part of the mix or its meters, but it is a monitor
         // signal: calibrated REF and DIM must affect it like the program audio.
@@ -5770,6 +5793,99 @@ namespace dishsoap
         { requestMidiLearn ("macro", modulatorId); };
         panel->onOpenMidiMappings = [this] { openMidiMappings(); };
         showFloating (track[ids::name].toString() + juce::String::fromUTF8 (" \xE2\x80\x94 Modulation"),
+                      std::move (panel));
+    }
+
+    void MainComponent::openHardwareInsertDialog (juce::ValueTree track)
+    {
+        if (! track.isValid())
+            return;
+        const auto kind = track[ids::kind].toString();
+        if (kind == "vca" || kind == "folder")
+            return;
+
+        std::vector<HardwareInsertPanel::ChannelChoice> stereoOuts, monoOuts, stereoIns, monoIns;
+        if (auto* device = deviceManager.getCurrentAudioDevice())
+        {
+            const auto outNames  = device->getOutputChannelNames();
+            const auto activeOut = device->getActiveOutputChannels();
+            const auto inNames   = device->getInputChannelNames();
+            const auto activeIn  = device->getActiveInputChannels();
+            const int monOff = monitorOutputOffset.load (std::memory_order_relaxed);
+            const int cueOff = cueOutputOffset.load (std::memory_order_relaxed);
+
+            auto reservedTag = [&] (int compactFirst, int width) -> juce::String
+            {
+                for (int c = 0; c < width; ++c)
+                {
+                    const int ch = compactFirst + c;
+                    if (ch >= monOff && ch < monOff + 2) return " (Monitor)";
+                    if (cueOff >= 0 && ch >= cueOff && ch < cueOff + 2) return " (Cue)";
+                }
+                return {};
+            };
+
+            for (int p = 0; p < outNames.size(); ++p)
+            {
+                if (! activeOut[p]) continue;
+                const int compact = outputrouting::compactChannelOffset (activeOut, p);
+                if (compact < 0) continue;
+                const auto tag = reservedTag (compact, 1);
+                monoOuts.push_back ({
+                    p, compact, 1,
+                    "Out " + juce::String (p + 1)
+                        + (outNames[p].isNotEmpty() ? " - " + outNames[p] : juce::String()) + tag,
+                    tag.isNotEmpty()
+                });
+                if ((p & 1) == 0 && p + 1 < outNames.size() && activeOut[p + 1])
+                {
+                    const int pairCompact = outputrouting::compactPairOffset (activeOut, p);
+                    if (pairCompact >= 0)
+                    {
+                        const auto pTag = reservedTag (pairCompact, 2);
+                        stereoOuts.push_back ({
+                            p, pairCompact, 2,
+                            "Outs " + juce::String (p + 1) + "/" + juce::String (p + 2)
+                                + " - " + outNames[p] + " / " + outNames[p + 1] + pTag,
+                            pTag.isNotEmpty()
+                        });
+                    }
+                }
+            }
+
+            for (int p = 0; p < inNames.size(); ++p)
+            {
+                if (! activeIn[p]) continue;
+                const int compact = outputrouting::compactChannelOffset (activeIn, p);
+                if (compact < 0 || compact >= PlaybackEngine::maxHardwareChannels) continue;
+                monoIns.push_back ({
+                    p, compact, 1,
+                    "In " + juce::String (p + 1)
+                        + (inNames[p].isNotEmpty() ? " - " + inNames[p] : juce::String()),
+                    false
+                });
+                if ((p & 1) == 0 && p + 1 < inNames.size() && activeIn[p + 1])
+                {
+                    const int pairCompact = outputrouting::compactPairOffset (activeIn, p);
+                    if (pairCompact >= 0 && pairCompact + 1 < PlaybackEngine::maxHardwareChannels)
+                    {
+                        stereoIns.push_back ({
+                            p, pairCompact, 2,
+                            "Ins " + juce::String (p + 1) + "/" + juce::String (p + 2)
+                                + " - " + inNames[p] + " / " + inNames[p + 1],
+                            false
+                        });
+                    }
+                }
+            }
+        }
+
+        auto panel = std::make_unique<HardwareInsertPanel> (
+            model, engine, track,
+            std::move (stereoOuts), std::move (monoOuts),
+            std::move (stereoIns), std::move (monoIns),
+            hostSampleRate);
+        showFloating (track[ids::name].toString() + juce::String::fromUTF8 (" \xE2\x80\x94 Hardware I/O"),
                       std::move (panel));
     }
 
@@ -7348,6 +7464,30 @@ namespace dishsoap
         // independently from the instrument's main-output insert chain.
         std::vector<int> pluginOutputSourceLatency ((size_t) idx, 0);
 
+        // External hardware MIDI output port table (unique identifiers -> slot 0..15).
+        std::vector<juce::String> midiOutPorts;
+        auto resolveMidiOutPort = [&] (const juce::String& identifier) -> int
+        {
+            if (identifier.isEmpty())
+                return -1;
+            for (size_t i = 0; i < midiOutPorts.size(); ++i)
+                if (midiOutPorts[i] == identifier)
+                    return (int) i;
+            if ((int) midiOutPorts.size() >= ExternalMidiOutput::maxPorts)
+                return -1;
+            midiOutPorts.push_back (identifier);
+            return (int) midiOutPorts.size() - 1;
+        };
+
+        auto* activeAudioDevice = deviceManager.getCurrentAudioDevice();
+        const auto activeDevOutMask = activeAudioDevice != nullptr
+            ? activeAudioDevice->getActiveOutputChannels() : juce::BigInteger();
+        const auto activeDevInMask  = activeAudioDevice != nullptr
+            ? activeAudioDevice->getActiveInputChannels() : juce::BigInteger();
+        const int monOffSnapshot = monitorOutputOffset.load (std::memory_order_relaxed);
+        const int cueOffSnapshot = cueOutputOffset.load (std::memory_order_relaxed);
+        const bool isOfflineExport = exporting.load (std::memory_order_acquire);
+
         for (const auto track : model.tracks())
         {
             const auto kind   = track[ids::kind].toString();
@@ -7463,6 +7603,51 @@ namespace dishsoap
                 voice.stereoPan = false; voice.dualPan = false;
                 voice.invertPol = false;  voice.hpHz = 0.0f;
                 voice.audible = true;
+            }
+
+            // External hardware MIDI output + hardware audio insert (live only).
+            if (! dryTrack && ! isOfflineExport)
+            {
+                if (voice.isMidi)
+                {
+                    const auto midiOutId = ProjectModel::getTrackMidiOutDevice (track);
+                    voice.externalMidiPort = resolveMidiOutPort (midiOutId);
+                    voice.externalMidiChannel = ProjectModel::getTrackMidiOutChannel (track);
+                }
+
+                const auto hwCfg = ProjectModel::getTrackHardwareInsert (track);
+                if (hwCfg.isActive() && activeAudioDevice != nullptr)
+                {
+                    const int compactOut = hwCfg.numChannels == 1
+                        ? outputrouting::compactChannelOffset (activeDevOutMask, hwCfg.outChannel)
+                        : outputrouting::compactPairOffset (activeDevOutMask, hwCfg.outChannel);
+                    const int compactIn = hwCfg.numChannels == 1
+                        ? outputrouting::compactChannelOffset (activeDevInMask, hwCfg.inChannel)
+                        : outputrouting::compactPairOffset (activeDevInMask, hwCfg.inChannel);
+                    bool overlapsReserved = false;
+                    if (compactOut >= 0)
+                    {
+                        for (int c = 0; c < hwCfg.numChannels; ++c)
+                        {
+                            const int ch = compactOut + c;
+                            if ((ch >= monOffSnapshot && ch < monOffSnapshot + 2)
+                                || (cueOffSnapshot >= 0 && ch >= cueOffSnapshot && ch < cueOffSnapshot + 2))
+                                overlapsReserved = true;
+                        }
+                    }
+                    if (compactOut >= 0 && compactIn >= 0 && ! overlapsReserved
+                        && compactIn + hwCfg.numChannels <= PlaybackEngine::maxHardwareChannels)
+                    {
+                        voice.hwInsert.enabled        = true;
+                        voice.hwInsert.outChannel     = compactOut;
+                        voice.hwInsert.inChannel      = compactIn;
+                        voice.hwInsert.numChannels    = hwCfg.numChannels;
+                        voice.hwInsert.sendGain       = juce::Decibels::decibelsToGain (hwCfg.sendDb);
+                        voice.hwInsert.returnGain     = juce::Decibels::decibelsToGain (hwCfg.returnDb);
+                        voice.hwInsert.mix            = hwCfg.mix;
+                        voice.hwInsert.latencySamples = hwCfg.latencySamples;
+                    }
+                }
             }
 
             // Output routing (id → index; unknown/missing id = master).
@@ -8150,9 +8335,16 @@ namespace dishsoap
         std::vector<int> chainLat ((size_t) n, 0), pathLat ((size_t) n, -1);
 
         for (int i = 0; i < n; ++i)
+        {
             for (const auto& slot : state->tracks[(size_t) i].plugins)
                 if (! slot.bypassed && slot.isValid())
                     chainLat[(size_t) i] += slot.getLatencySamples();
+            if (state->tracks[(size_t) i].hwInsert.enabled)
+                chainLat[(size_t) i] += state->tracks[(size_t) i].hwInsert.latencySamples;
+        }
+
+        if (! isOfflineExport)
+            externalMidiOutput.configurePorts (midiOutPorts);
 
         std::function<int (int, int)> pathOf = [&] (int i, int depth) -> int
         {
@@ -11695,6 +11887,97 @@ namespace dishsoap
             });
     }
 
+    void MainComponent::importDawProjectInteractive()
+    {
+        Component::SafePointer<MainComponent> safe (this);
+        confirmDiscardChanges ([safe]
+        {
+            if (safe == nullptr) return;
+            auto startDir = safe->projectFile != File()
+                ? safe->projectFile.getParentDirectory()
+                : File::getSpecialLocation (File::userMusicDirectory);
+            safe->chooser = std::make_unique<FileChooser> (
+                "Import DAWproject...", startDir, "*.dawproject");
+            safe->launchChooser (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                [safe] (const FileChooser& fc)
+                {
+                    if (safe == nullptr) return;
+                    const auto file = fc.getResult();
+                    if (! file.existsAsFile())
+                        return;
+
+                    auto mediaDir = file.getParentDirectory().getChildFile (
+                        file.getFileNameWithoutExtension() + "_DAWproject_Media");
+                    if (! mediaDir.createDirectory().wasOk())
+                        mediaDir = File::getSpecialLocation (File::userDocumentsDirectory)
+                                       .getChildFile ("Dish Soap")
+                                       .getChildFile ("Imported")
+                                       .getChildFile (file.getFileNameWithoutExtension());
+
+                    safe->engine.stop();
+                    safe->publishAbletonLinkTransport();
+                    const auto res = dawproject::importDawProject (safe->model, file, mediaDir);
+                    if (! res.ok)
+                    {
+                        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon,
+                            "DAWproject import failed", res.error);
+                        return;
+                    }
+
+                    safe->resetUiAfterDocumentReplacement();
+                    safe->vocalRenderCache.clear();
+                    safe->projectFile = File();
+                    safe->engine.seekSeconds (0.0);
+                    safe->refreshAbletonLink();
+                    safe->syncInspectorToSelection (true);
+                    safe->preloadProjectAudio();
+                    safe->rebuildEngineState();
+                    safe->setDirty (true);
+                    safe->savePointState = {};
+                    safe->statusLabel.setText (
+                        "Imported " + file.getFileName() + ": "
+                            + String (res.tracksImported) + " tracks, "
+                            + String (res.audioClipsImported) + " audio clips, "
+                            + String (res.midiClipsImported) + " MIDI clips",
+                        dontSendNotification);
+                    safe->warnAboutMissingAudio();
+                });
+        }, "Save your changes before importing a DAWproject?");
+    }
+
+    void MainComponent::exportDawProjectInteractive()
+    {
+        auto defaultFile = (projectFile != File()
+                                ? projectFile.getParentDirectory().getChildFile (
+                                      projectFile.getFileNameWithoutExtension())
+                                : File::getSpecialLocation (File::userMusicDirectory)
+                                      .getChildFile ("Dish Soap"))
+                               .withFileExtension ("dawproject");
+
+        chooser = std::make_unique<FileChooser> ("Export DAWproject...", defaultFile, "*.dawproject");
+        launchChooser (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles
+                                  | FileBrowserComponent::warnAboutOverwriting,
+            [this] (const FileChooser& fc)
+            {
+                auto file = fc.getResult();
+                if (file == File())
+                    return;
+                if (! file.hasFileExtension ("dawproject"))
+                    file = file.withFileExtension ("dawproject");
+
+                const auto res = dawproject::exportDawProject (model, file);
+                if (res.ok)
+                    statusLabel.setText (
+                        "Exported " + file.getFileName() + " ("
+                            + String (res.tracksExported) + " tracks, "
+                            + String (res.audioFilesEmbedded) + " audio files)",
+                        dontSendNotification);
+                else
+                    AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon,
+                        "DAWproject export failed", res.error);
+            });
+    }
+
     void MainComponent::showExportOptions (bool stems, const ExportParams* prefill,
                                            MixExportObserver observer, const juce::String& title)
     {
@@ -11879,7 +12162,10 @@ namespace dishsoap
                         if (task.kind == ExportQueueKind::mix)
                         {
                             highestPeak = juce::jmax (highestPeak, result.truePeakDb);
-                            task.resultSummary = "True peak " + String (result.truePeakDb, 1) + " dBTP";
+                            task.resultSummary = std::isfinite (result.integratedLufs)
+                                ? (String (result.integratedLufs, 1) + " LUFS, true peak "
+                                   + String (result.truePeakDb, 1) + " dBTP")
+                                : ("True peak " + String (result.truePeakDb, 1) + " dBTP");
                             if (result.companionFile != File())
                                 task.resultSummary += "  +  " + result.companionFile.getFileName();
                         }
@@ -12113,15 +12399,16 @@ namespace dishsoap
             return;
         }
 
+        const auto ext = juce::String (exportFileExtension (params)).trimCharactersAtStart (".");
         auto defaultFile = (projectFile != File()
                                 ? projectFile.getParentDirectory().getChildFile (
                                       projectFile.getFileNameWithoutExtension())
                                 : File::getSpecialLocation (File::userMusicDirectory)
                                       .getChildFile ("Dish Soap Mix"))
-                               .withFileExtension (params.ogg ? "ogg" : params.flac ? "flac" : "wav");
+                               .withFileExtension (ext);
 
         chooser = std::make_unique<FileChooser> (addToQueue ? "Queue mix export to..." : juce::String::fromUTF8 ("Export mix to…"), defaultFile,
-                                                 params.ogg ? "*.ogg" : params.flac ? "*.flac" : "*.wav");
+                                                 exportFileFilter (params));
         launchChooser (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles
                                   | FileBrowserComponent::warnAboutOverwriting,
             [this, content, start, params, addToQueue, report] (const FileChooser& fc)
@@ -12168,11 +12455,7 @@ namespace dishsoap
                 exporting.store (true);
                 rebuildEngineState();
 
-                MixExportJob job (engine, rate, hostBlockSize, content, file,
-                                  params.normalize, params.bitDepth, params.flac,
-                                  start, params.tail, params.outRate,
-                                  params.ogg, params.oggQuality, params.dither,
-                                  params.companion, params.metadata);
+                MixExportJob job (engine, rate, hostBlockSize, content, file, params, start);
                 const bool finished = job.runThread();   // modal progress dialog
 
                 exporting.store (false);
@@ -12193,16 +12476,17 @@ namespace dishsoap
                 else
                 {
                     const double tp = job.getTruePeakDb();
+                    const double lufs = job.getIntegratedLufs();
+                    const auto fmtLabel = exportFormatLabel (params);
+                    const juce::String lufsPart = std::isfinite (lufs)
+                        ? (juce::String (lufs, 1) + " LUFS, ") : juce::String();
                     const juce::String tailNote = job.didTailReachLimit()
                         ? " The automatic tail stopped at its 30 s limit: something was still "
                           "sounding after the song ended (for example noise from an effect)."
                         : juce::String();
-                    report ("done", "Exported " + juce::String (params.bitDepth) + "-bit "
-                                        + (params.ogg ? "Ogg Vorbis" : params.flac ? "FLAC" : "WAV") + "."
-                                        + tailNote,
-                            file, tp);
+                    report ("done", "Exported " + fmtLabel + "." + tailNote, file, tp);
                     juce::String msg = juce::String::fromUTF8 ("Exported mix → ") + file.getFileName()
-                                     + "  (" + juce::String (params.bitDepth) + "-bit, true peak "
+                                     + "  (" + fmtLabel + ", " + lufsPart + "true peak "
                                      + juce::String (tp, 1) + " dBTP)";
                     if (auto extra = job.getCompanionFile(); extra != File())
                         msg += "  + " + extra.getFileName();
@@ -12604,7 +12888,7 @@ namespace dishsoap
                 if (! folder.isDirectory())
                     return;
 
-                const char* ext = params.ogg ? ".ogg" : params.flac ? ".flac" : ".wav";
+                const char* ext = exportFileExtension (params);
                 std::vector<StemExportJob::Stem> stems;
                 std::set<String> usedNames;
                 const auto projectName = projectFile != File()
@@ -12663,7 +12947,8 @@ namespace dishsoap
                 StemExportJob job (engine, rate, hostBlockSize, content, std::move (stems),
                     [this] (int target, bool tap) { setStemExportTarget (target, tap); },
                     start, params.tail, params.bitDepth, params.flac, params.outRate,
-                    params.ogg, params.oggQuality, params.dither);
+                    params.ogg, params.oggQuality, params.dither,
+                    params.aiff, params.mp3, params.mp3Kbps);
                 const bool finished = job.runThread();
 
                 setStemExportTarget (-1, false);
