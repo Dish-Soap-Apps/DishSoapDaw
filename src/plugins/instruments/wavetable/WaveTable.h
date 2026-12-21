@@ -2,9 +2,12 @@
 
 #include "core/PluginBase.h"
 #include "core/SampleIO.h"
+#include "dsp/AntialiasedNonlinearity.h"
+#include "dsp/Oscillator.h"
 #include "dsp/WavetableOsc.h"
 #include "dsp/UserWavetable.h"
 #include "dsp/StateVariableFilter.h"
+#include "dsp/StereoChorus.h"
 #include "dsp/Lfo.h"
 #include "dsp/ModMatrix.h"
 #include "dsp/VoiceExpression.h"
@@ -46,6 +49,10 @@ namespace dishsoap
 
         float glideSec = 0.0f;       // portamento
         float level    = 0.4f;
+        // Appended modern weight, saturation and stereo space controls (default 0 = legacy identical).
+        float subLevel = 0.0f;       // clean octave-down sine sub oscillator
+        float drive    = 0.0f;       // pre-filter ADAA harmonic warmth
+        float chorus   = 0.0f;       // built-in stereo ensemble chorus
     };
 
     // What the voices tell the editor's display, written from the audio thread
@@ -80,6 +87,7 @@ namespace dishsoap
             if (sr > 0.0)
             {
                 for (auto& o : oscs) o.setSampleRate (sr);
+                subOsc.setSampleRate (sr);
                 filterL.setSampleRate (sr);
                 filterR.setSampleRate (sr);
                 ampEnv.setSampleRate (sr); filterEnv.setSampleRate (sr);
@@ -97,6 +105,10 @@ namespace dishsoap
             level = velocity;
             filterL.reset();
             filterR.reset();
+            subOsc.reset();
+            driveSatL.reset();
+            driveSatR.reset();
+            driveWasActive = false;
             for (int k = 0; k < maxUnison; ++k)
             {
                 oscs[(size_t) k].setTable (params.table);
@@ -136,6 +148,9 @@ namespace dishsoap
         const dsp::ExpressiveSynthesiser& expressionSource;
         dsp::VoiceExpressionState expression;
         std::array<dsp::WavetableOscillator, maxUnison> oscs;
+        dsp::Oscillator subOsc;
+        dsp::AntialiasedTanh driveSatL, driveSatR;
+        bool driveWasActive = false;
         dsp::StateVariableFilter filterL, filterR;
         juce::ADSR ampEnv, filterEnv;
         WaveTableLive& live;
@@ -188,6 +203,7 @@ namespace dishsoap
 
         dsp::ExpressiveSynthesiser synth;
         WaveTableParams params;
+        dsp::StereoChorus stereoChorus;
         std::shared_ptr<const dsp::ImportedWavetable> userTable;
         std::shared_ptr<const dsp::ImportedWavetable> audioUserTable;
 

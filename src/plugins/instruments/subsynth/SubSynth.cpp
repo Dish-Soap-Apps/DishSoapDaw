@@ -20,8 +20,25 @@ namespace dishsoap
         const bool modulationActive = dsp::activeModRoutes (params.modSlots) > 0;
         const float bendSemitones = expression.pitchBendSemitones();
         const float bendRatio = std::pow (2.0f, bendSemitones / 12.0f);
-        const double lfoInc1 = (double) params.lfoRateHz[0] / getSampleRate();
-        const double lfoInc2 = (double) params.lfoRateHz[1] / getSampleRate();
+        const double sr = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+        const double lfoInc1 = (double) params.lfoRateHz[0] / sr;
+        const double lfoInc2 = (double) params.lfoRateHz[1] / sr;
+        const bool driftActive = params.drift > 1.0e-4f;
+        const bool driveActive = params.drive > 1.0e-4f;
+        if (! driveActive && driveWasActive)
+        {
+            driveSat.reset();
+            driveWasActive = false;
+        }
+        const double driftInc = (0.19 + 0.043 * (double) (voiceIndex % 5)) / sr;
+        const float voiceSign = (voiceIndex % 2 == 0) ? 1.0f : -1.0f;
+        const float voiceSpread = voiceSign * (0.35f + 0.16f * (float) (voiceIndex / 2));
+        const float staticDriftCents = driftActive ? voiceSpread * 4.5f * params.drift : 0.0f;
+        const float cutoffDriftMult  = driftActive ? 1.0f + voiceSpread * 0.055f * params.drift : 1.0f;
+        const bool stereoOut = out.getNumChannels() > 1;
+        const float pan = (stereoOut && driftActive) ? voiceSpread * 0.28f * params.drift : 0.0f;
+        const float panGainL = (stereoOut && driftActive) ? std::cos ((pan + 1.0f) * 0.25f * juce::MathConstants<float>::pi) * 1.41421356f : 1.0f;
+        const float panGainR = (stereoOut && driftActive) ? std::sin ((pan + 1.0f) * 0.25f * juce::MathConstants<float>::pi) * 1.41421356f : 1.0f;
 
         // Glide: a one-pole slew toward the target pitch. Off (or already
         // there) means the frequency is set once for the block, exactly as
@@ -29,9 +46,9 @@ namespace dishsoap
         const bool gliding = params.glideMs > 1.0f
                           && std::abs (currentHz - noteHz) > 0.01f;
         const float glideCoeff = gliding
-            ? 1.0f - std::exp (-1.0f / (params.glideMs * 0.001f * (float) getSampleRate()))
+            ? 1.0f - std::exp (-1.0f / (params.glideMs * 0.001f * (float) sr))
             : 1.0f;
-        if (! gliding)
+        if (! gliding && ! driftActive)
         {
             currentHz = noteHz;
             osc1.setFrequency (currentHz * bendRatio);
@@ -42,11 +59,25 @@ namespace dishsoap
         for (int n = start; n < start + num; ++n)
         {
             if (gliding)
-            {
                 currentHz += (noteHz - currentHz) * glideCoeff;
-                osc1.setFrequency (currentHz * bendRatio);
-                osc2.setFrequency (currentHz * bendRatio * detuneRatio);
-                subOsc.setFrequency (currentHz * bendRatio * 0.5f);
+            else
+                currentHz = noteHz;
+
+            float driftCents = 0.0f;
+            if (driftActive)
+            {
+                driftCents = staticDriftCents
+                    + (float) std::sin (juce::MathConstants<double>::twoPi * driftPhase) * 4.5f * params.drift;
+                driftPhase += driftInc;
+                if (driftPhase >= 1.0) driftPhase -= 1.0;
+            }
+
+            if ((gliding || driftActive) && ! modulationActive)
+            {
+                const float hz = currentHz * bendRatio * std::pow (2.0f, driftCents / 1200.0f);
+                osc1.setFrequency (hz);
+                osc2.setFrequency (hz * detuneRatio);
+                subOsc.setFrequency (hz * 0.5f);
             }
 
             const float fEnv = filterEnv.getNextSample();
@@ -68,14 +99,14 @@ namespace dishsoap
             if (modulationActive)
             {
                 const float modHz = currentHz * std::pow (
-                    2.0f, (bendSemitones + mod.pitchSemitones) / 12.0f);
+                    2.0f, (bendSemitones + mod.pitchSemitones + driftCents * 0.01f) / 12.0f);
                 osc1.setFrequency (modHz);
                 osc2.setFrequency (modHz * detuneRatio);
                 subOsc.setFrequency (modHz * 0.5f);
             }
 
             // Filter env opens the cutoff by up to filterEnvAmt octaves.
-            const float cutoff = params.cutoff * std::pow (2.0f,
+            const float cutoff = params.cutoff * cutoffDriftMult * std::pow (2.0f,
                 fEnv * params.filterEnvAmt * 4.0f + mod.cutoffOctaves);
             filter.setParams (cutoff,
                 juce::jlimit (0.0f, 1.0f, params.resonance + mod.resonance));
@@ -93,11 +124,28 @@ namespace dishsoap
             if (params.noiseLevel > 0.0f)
                 mixed += (rng.nextFloat() * 2.0f - 1.0f) * params.noiseLevel;
 
+            if (driveActive)
+            {
+                const float drvGain = 1.0f + params.drive * 3.8f;
+                const float outScale = (1.0f + 0.35f * params.drive) / drvGain;
+                mixed = driveSat.process (mixed, drvGain, outScale);
+                driveWasActive = true;
+            }
+
             const float modLevel = juce::jlimit (0.0f, 2.0f, 1.0f + mod.level);
             const float s = filter.processLowpass (mixed) * aEnv * level * params.level * modLevel;
 
-            for (int ch = 0; ch < out.getNumChannels(); ++ch)
-                out.addSample (ch, n, s);
+            if (stereoOut)
+            {
+                out.addSample (0, n, s * panGainL);
+                out.addSample (1, n, s * panGainR);
+                for (int ch = 2; ch < out.getNumChannels(); ++ch)
+                    out.addSample (ch, n, s);
+            }
+            else
+            {
+                out.addSample (0, n, s);
+            }
 
             if (! ampEnv.isActive())
             {
@@ -179,6 +227,13 @@ namespace dishsoap
         }
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 1 }, "Level",
                    NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.083f));
+        // Appended after legacy parameters so saved projects & automation stay intact.
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "drive", 1 }, "Drive",
+                   NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "drift", 1 }, "Analog Drift",
+                   NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { "chorus", 1 }, "Stereo Chorus",
+                   NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
         return l;
     }
 
@@ -187,7 +242,7 @@ namespace dishsoap
     {
         synth.addSound (new SubSynthSound());
         for (int i = 0; i < 8; ++i)
-            synth.addVoice (new SubSynthVoice (params, shared, synth));
+            synth.addVoice (new SubSynthVoice (params, shared, synth, i));
 
         // Core voice parameters are explicit so the bank is easy to audition
         // and review; PluginBase also resets every omitted parameter first.
@@ -223,6 +278,13 @@ namespace dishsoap
             p.values.push_back ({ "sublevel", sub });
             p.values.push_back ({ "noise", noise });
             p.values.push_back ({ "glide", glide });
+            return p;
+        };
+        auto analog = [] (PluginBase::FactoryPreset p, float drv, float drf, float cho)
+        {
+            p.values.push_back ({ "drive", drv });
+            p.values.push_back ({ "drift", drf });
+            p.values.push_back ({ "chorus", cho });
             return p;
         };
         auto route = [] (PluginBase::FactoryPreset p, int slot, int source,
@@ -285,6 +347,19 @@ namespace dishsoap
                    1, 5, 4, 0.28f),
             route (route (plus (preset ("Pad: Dark Motion", 2, 0, 16, 0.56f, 1650, 0.28f,0.22f, 1.1f,0.8f,0.75f,1.5f, 1.0f,0.7f,0.9f,1.8f,0.30f),
                                       0.08f, 0.06f, 0.0f), 1, 2, 1, 0.42f), 2, 1, 3, 0.30f),
+            // -- Analog character & stereo chorus showcase presets (appended after legacy 0..26) --
+            analog (route (preset ("Analog: Warm Poly", 0, 2, 9, 0.45f, 2400, 0.18f, 0.48f, 0.006f, 0.45f, 0.38f, 0.55f, 0.010f, 0.35f, 0.72f, 0.65f, 0.34f),
+                           1, 5, 1, 0.32f), 0.28f, 0.38f, 0.52f),
+            analog (route (plus (preset ("Analog: Juno Pad", 0, 1, 11, 0.42f, 1900, 0.14f, 0.36f, 0.55f, 0.85f, 0.65f, 1.3f, 0.65f, 0.6f, 0.85f, 1.6f, 0.30f),
+                                 0.12f, 0.03f, 0.0f), 1, 2, 1, 0.24f), 0.22f, 0.32f, 0.75f),
+            analog (route (preset ("Analog: Brass Swell", 0, 0, 7, 0.5f, 1150, 0.24f, 0.78f, 0.09f, 0.45f, 0.52f, 0.32f, 0.045f, 0.35f, 0.78f, 0.38f, 0.34f),
+                           1, 5, 1, 0.36f), 0.34f, 0.28f, 0.40f),
+            analog (plus (preset ("Bass: Analog Punch", 0, 1, 5, 0.42f, 620, 0.26f, 0.65f, 0.002f, 0.18f, 0.12f, 0.14f, 0.002f, 0.22f, 0.85f, 0.10f, 0.44f),
+                          0.52f, 0.0f, 25.0f), 0.48f, 0.14f, 0.0f),
+            analog (route (plus (preset ("Lead: Silk Mono", 0, 2, 10, 0.36f, 3400, 0.22f, 0.42f, 0.005f, 0.28f, 0.48f, 0.24f, 0.005f, 0.18f, 0.88f, 0.30f, 0.35f),
+                                 0.14f, 0.0f, 95.0f), 1, 1, 0, 0.04f), 0.30f, 0.22f, 0.38f),
+            analog (route (preset ("Keys: Dream Pluck", 0, 2, 8, 0.46f, 2200, 0.25f, 0.68f, 0.002f, 0.22f, 0.08f, 0.35f, 0.002f, 0.32f, 0.28f, 0.45f, 0.38f),
+                           1, 5, 1, 0.40f), 0.20f, 0.28f, 0.58f),
         };
 
         // Controller sources are deliberately added only in previously empty
@@ -295,13 +370,14 @@ namespace dishsoap
         factoryPresets[23] = route (factoryPresets[23], 4, 7, 4, 0.22f); // pressure -> level
         factoryPresets[26] = route (factoryPresets[26], 3, 8, 3, 0.38f); // Pad: Dark Motion, CC74 -> mix
         factoryPresets[26] = route (factoryPresets[26], 4, 7, 1, 0.24f); // pressure -> cutoff
-        jassert (factoryPresets.size() == 27);
+        jassert (factoryPresets.size() == 33);
         jassert (validateFactoryPrograms().wasOk());
     }
 
     void SubSynthProcessor::prepareToPlay (double sampleRate, int)
     {
         synth.setCurrentPlaybackSampleRate (sampleRate);
+        stereoChorus.prepare (sampleRate);
     }
 
     juce::AudioProcessorEditor* SubSynthProcessor::createEditor()
@@ -337,7 +413,10 @@ namespace dishsoap
             params.modSlots[(size_t) slot].destination = (dsp::ModDestination) (int) get (ParameterId ("mod", n, "dst"));
             params.modSlots[(size_t) slot].amount = get (ParameterId ("mod", n, "amt"));
         }
-        params.level     = get ("level");
+        params.level  = get ("level");
+        params.drive  = get ("drive");
+        params.drift  = get ("drift");
+        params.chorus = get ("chorus");
     }
 
     void SubSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -346,6 +425,14 @@ namespace dishsoap
         pullParams();
         buffer.clear();
         synth.renderNextBlock (buffer, midi, 0, buffer.getNumSamples());
+
+        if (buffer.getNumChannels() >= 2)
+        {
+            auto* l = buffer.getWritePointer (0);
+            auto* r = buffer.getWritePointer (1);
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+                stereoChorus.process (l[n], r[n], params.chorus);
+        }
 
         // Output protection: a resonant filter + many voices can overshoot
         // 0 dBFS hard; soft-limit rounds only the overs (unity below -0.5 dB).

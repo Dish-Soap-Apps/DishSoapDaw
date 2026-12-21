@@ -47,6 +47,13 @@ namespace dishsoap
         const bool stereo = out.getNumChannels() > 1;
         auto* outL = out.getWritePointer (0);
         auto* outR = stereo ? out.getWritePointer (1) : outL;
+        const bool driveActive = params.drive > 1.0e-4f;
+        if (! driveActive && driveWasActive)
+        {
+            driveSatL.reset();
+            driveSatR.reset();
+            driveWasActive = false;
+        }
 
         // For the display only: the last morph position this voice read.
         float shownPosition = live.position[liveIndex].load (std::memory_order_relaxed);
@@ -93,6 +100,24 @@ namespace dishsoap
                 const float s = oscs[(size_t) k].next (pos) * uniGain;
                 sumL += s * panL[k];
                 sumR += s * panR[k];
+            }
+
+            if (params.subLevel > 1.0e-4f)
+            {
+                subOsc.setFrequency (currentHz * 0.5f * std::pow (2.0f, (bendSemitones + mod.pitchSemitones) / 12.0f));
+                const float subSample = subOsc.next (dsp::Oscillator::Wave::sine) * params.subLevel * 0.75f;
+                sumL += subSample;
+                sumR += subSample;
+            }
+
+            if (driveActive)
+            {
+                const float drvGain = 1.0f + params.drive * 3.8f;
+                const float outScale = (1.0f + 0.35f * params.drive) / drvGain;
+                sumL = driveSatL.process (sumL, drvGain, outScale);
+                if (stereo)
+                    sumR = driveSatR.process (sumR, drvGain, outScale);
+                driveWasActive = true;
             }
 
             const float g = aEnv * level * params.level
@@ -204,6 +229,13 @@ namespace dishsoap
                    NormalisableRange<float> (0.0f, 1.0f, 0.001f, 0.5f), 0.0f));      // seconds
         l.add (std::make_unique<AudioParameterFloat>  (ParameterID { "level", 1 }, "Level",
                    NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.122f));
+        // Appended after legacy parameters so saved projects & automation stay intact.
+        l.add (std::make_unique<AudioParameterFloat>  (ParameterID { "sublevel", 1 }, "Sub Oscillator",
+                   NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
+        l.add (std::make_unique<AudioParameterFloat>  (ParameterID { "drive", 1 }, "Drive",
+                   NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
+        l.add (std::make_unique<AudioParameterFloat>  (ParameterID { "chorus", 1 }, "Stereo Chorus",
+                   NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f));
         return l;
     }
 
@@ -278,6 +310,16 @@ namespace dishsoap
                           1, 5, 3, 0.40f), 2, 5, 4, 0.22f),
             route (route (preset ("Rhythmic: Pulse Motion", { { "table", 3 }, { "position", 0.25f }, { "unison", 3 }, { "detune", 10 }, { "width", 0.68f }, { "cutoff", 2800 }, { "reso", 0.28f }, { "aatt", 0.01f }, { "asus", 0.82f }, { "arel", 0.28f }, { "lfoshape", 3 }, { "lforate", 4.0f }, { "lfodepth", 0.72f }, { "lfotarget", 1 }, { "level", 0.36f } }),
                           1, 2, 3, 0.32f), 2, 5, 1, 0.25f),
+            // -- Modern sub, drive & stereo chorus presets (appended after legacy 0..21) --
+            preset ("Modern: Wide Supersaw", { { "table", 0 }, { "position", 0.66f }, { "unison", 7 }, { "detune", 20 }, { "width", 1.0f }, { "cutoff", 10500 }, { "reso", 0.12f }, { "fenvamt", 0.26f }, { "aatt", 0.008f }, { "asus", 0.86f }, { "arel", 0.38f }, { "sublevel", 0.32f }, { "drive", 0.28f }, { "chorus", 0.45f }, { "level", 0.32f } }),
+            route (preset ("Modern: Lush Shimmer Pad", { { "table", 4 }, { "position", 0.22f }, { "unison", 5 }, { "detune", 16 }, { "width", 0.95f }, { "cutoff", 5200 }, { "reso", 0.18f }, { "fenvamt", 0.30f }, { "fatt", 0.9f }, { "aatt", 0.95f }, { "adec", 1.1f }, { "asus", 0.85f }, { "arel", 1.8f }, { "lfoshape", 1 }, { "lforate", 0.14f }, { "lfodepth", 0.35f }, { "lfotarget", 0 }, { "sublevel", 0.15f }, { "drive", 0.14f }, { "chorus", 0.68f }, { "level", 0.30f } }),
+                   1, 2, 1, 0.22f),
+            route (preset ("Modern: Deep Sub Bass", { { "table", 1 }, { "position", 0.26f }, { "unison", 2 }, { "detune", 5 }, { "width", 0.15f }, { "cutoff", 580 }, { "reso", 0.22f }, { "fenvamt", 0.56f }, { "fatt", 0.002f }, { "fdec", 0.19f }, { "fsus", 0.14f }, { "aatt", 0.002f }, { "asus", 0.90f }, { "arel", 0.12f }, { "glide", 0.045f }, { "sublevel", 0.78f }, { "drive", 0.44f }, { "chorus", 0.0f }, { "level", 0.34f } }),
+                   1, 5, 1, 0.25f),
+            route (preset ("Modern: Velvet Keys", { { "table", 1 }, { "position", 0.34f }, { "unison", 3 }, { "detune", 7 }, { "width", 0.48f }, { "cutoff", 4400 }, { "reso", 0.14f }, { "fenvamt", 0.38f }, { "fatt", 0.003f }, { "fdec", 0.48f }, { "fsus", 0.20f }, { "aatt", 0.004f }, { "adec", 0.85f }, { "asus", 0.36f }, { "arel", 0.65f }, { "sublevel", 0.12f }, { "drive", 0.22f }, { "chorus", 0.46f }, { "level", 0.36f } }),
+                   1, 5, 3, 0.32f),
+            route (preset ("Modern: Cyber Pluck", { { "table", 3 }, { "position", 0.18f }, { "unison", 3 }, { "detune", 9 }, { "width", 0.58f }, { "cutoff", 3200 }, { "reso", 0.28f }, { "fenvamt", 0.72f }, { "fatt", 0.001f }, { "fdec", 0.14f }, { "fsus", 0.04f }, { "aatt", 0.001f }, { "adec", 0.28f }, { "asus", 0.08f }, { "arel", 0.26f }, { "sublevel", 0.18f }, { "drive", 0.34f }, { "chorus", 0.50f }, { "level", 0.38f } }),
+                   1, 5, 1, 0.36f),
         };
 
         // Append expression to unused matrix slots so controller-neutral
@@ -289,13 +331,14 @@ namespace dishsoap
         factoryPresets[18] = route (factoryPresets[18], 4, 7, 4, 0.22f); // pressure -> level
         factoryPresets[20] = route (factoryPresets[20], 3, 7, 1, 0.26f); // Keys: Digital EP, pressure -> cutoff
         factoryPresets[20] = route (factoryPresets[20], 4, 8, 3, 0.24f); // CC74 -> position
-        jassert (factoryPresets.size() == 22);
+        jassert (factoryPresets.size() == 27);
         jassert (validateFactoryPrograms().wasOk());
     }
 
     void WaveTableProcessor::prepareToPlay (double sampleRate, int)
     {
         synth.setCurrentPlaybackSampleRate (sampleRate);
+        stereoChorus.prepare (sampleRate);
         pullParams();
     }
 
@@ -347,6 +390,9 @@ namespace dishsoap
 
         params.glideSec = get ("glide");
         params.level    = get ("level");
+        params.subLevel = get ("sublevel");
+        params.drive    = get ("drive");
+        params.chorus   = get ("chorus");
 
         uiTableIndex.store (useUser && audioUserTable != nullptr
                                 ? userTableChoiceIndex() : tableIdx);
@@ -480,6 +526,18 @@ namespace dishsoap
 
         synth.renderNextBlock (buffer, midi, 0, buffer.getNumSamples());
         midi.clear();
+
+        if (buffer.getNumChannels() >= 2)
+        {
+            auto* l = buffer.getWritePointer (0);
+            auto* r = buffer.getWritePointer (1);
+            for (int n = 0; n < buffer.getNumSamples(); ++n)
+            {
+                stereoChorus.process (l[n], r[n], params.chorus);
+                l[n] = dsp::softLimit (l[n]);
+                r[n] = dsp::softLimit (r[n]);
+            }
+        }
 
         // For the display: the position the newest sounding voice really read
         // (its LFO and modulation routes included), or the dial's when silent.

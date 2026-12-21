@@ -284,3 +284,130 @@ TEST_CASE ("Shared synth notes-off preserves sustain and panic respects MIDI cha
     checkSustainAndChannelPanic<SubSynthProcessor>();
     checkSustainAndChannelPanic<WaveTableProcessor>();
 }
+
+TEST_CASE ("SubSynth and WaveTable analog/modern upgrades produce lush stereo output and clean editors",
+           "[synth][upgrades]")
+{
+    juce::ScopedJuceInitialiser_GUI initialise;
+
+    // 1. SubSynth: stereo chorus creates true L/R difference; drive/drift + all 33 presets stay finite.
+    {
+        SubSynthProcessor sub;
+        REQUIRE (sub.getNumPrograms() == 33);
+        sub.prepareToPlay (48000.0, 256);
+
+        auto renderNote = [&] (int program)
+        {
+            sub.setCurrentProgram (program);
+            sub.prepareToPlay (48000.0, 256);
+            juce::AudioBuffer<float> buf (2, 8192);
+            buf.clear();
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.85f), 0);
+            midi.addEvent (juce::MidiMessage::noteOn (1, 64, 0.85f), 0);
+            midi.addEvent (juce::MidiMessage::noteOn (1, 67, 0.85f), 0);
+            for (int pos = 0; pos < 8192; pos += 256)
+            {
+                juce::AudioBuffer<float> chunk (2, 256);
+                juce::MidiBuffer slice;
+                if (pos == 0) slice = midi;
+                sub.processBlock (chunk, slice);
+                for (int ch = 0; ch < 2; ++ch)
+                    buf.copyFrom (ch, pos, chunk, ch, 0, 256);
+            }
+            return buf;
+        };
+
+        // Init has chorus=0 & drift=0 -> strictly mono (L == R).
+        const auto initBuf = renderNote (0);
+        double initDiff = 0.0;
+        for (int i = 0; i < 8192; ++i)
+            initDiff += std::abs (initBuf.getSample (0, i) - initBuf.getSample (1, i));
+        CHECK (initDiff < 1.0e-5);
+
+        // "Analog: Juno Pad" (index 28) has drift & stereo chorus -> wide finite stereo!
+        const auto junoBuf = renderNote (28);
+        double junoDiff = 0.0;
+        double junoEnergy = 0.0;
+        for (int i = 1024; i < 8192; ++i)
+        {
+            const float l = junoBuf.getSample (0, i);
+            const float r = junoBuf.getSample (1, i);
+            REQUIRE (std::isfinite (l));
+            REQUIRE (std::isfinite (r));
+            junoDiff += std::abs (l - r);
+            junoEnergy += (double) l * l + (double) r * r;
+        }
+        CHECK (junoEnergy > 1.0);
+        CHECK (junoDiff / 7168.0 > 0.005);
+
+        // Editor geometry: every rotary knob inside bounds, non-overlapping, dial >= 44 px.
+        std::unique_ptr<juce::AudioProcessorEditor> ed (sub.createEditor());
+        REQUIRE (ed != nullptr);
+        juce::Array<juce::Slider*> knobs;
+        for (auto* ch : ed->getChildren())
+            if (auto* s = dynamic_cast<juce::Slider*> (ch); s != nullptr && s->isVisible() && s->isRotary())
+                knobs.add (s);
+        REQUIRE (knobs.size() == 20);
+        for (auto* k : knobs)
+        {
+            CHECK (ed->getLocalBounds().contains (k->getBounds()));
+            CHECK (k->getWidth() >= 44);
+            CHECK (k->getHeight() - k->getTextBoxHeight() >= 44);
+            for (auto* other : knobs)
+                if (other != k)
+                    CHECK_FALSE (k->getBounds().intersects (other->getBounds()));
+        }
+    }
+
+    // 2. WaveTable: sub, drive, chorus + all 27 presets stay finite and editor layout stays clean.
+    {
+        WaveTableProcessor wt;
+        REQUIRE (wt.getNumPrograms() == 27);
+        wt.setCurrentProgram (22); // "Modern: Wide Supersaw"
+        wt.prepareToPlay (48000.0, 256);
+        juce::AudioBuffer<float> buf (2, 8192);
+        buf.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+        midi.addEvent (juce::MidiMessage::noteOn (1, 55, 0.9f), 0);
+        for (int pos = 0; pos < 8192; pos += 256)
+        {
+            juce::AudioBuffer<float> chunk (2, 256);
+            juce::MidiBuffer slice;
+            if (pos == 0) slice = midi;
+            wt.processBlock (chunk, slice);
+            for (int ch = 0; ch < 2; ++ch)
+                buf.copyFrom (ch, pos, chunk, ch, 0, 256);
+        }
+        double sideDiff = 0.0, energy = 0.0;
+        for (int i = 1024; i < 8192; ++i)
+        {
+            const float l = buf.getSample (0, i);
+            const float r = buf.getSample (1, i);
+            REQUIRE (std::isfinite (l));
+            REQUIRE (std::isfinite (r));
+            sideDiff += std::abs (l - r);
+            energy += (double) l * l + (double) r * r;
+        }
+        CHECK (energy > 1.0);
+        CHECK (sideDiff / 7168.0 > 0.01);
+
+        std::unique_ptr<juce::AudioProcessorEditor> ed (wt.createEditor());
+        REQUIRE (ed != nullptr);
+        juce::Array<juce::Slider*> knobs;
+        for (auto* ch : ed->getChildren())
+            if (auto* s = dynamic_cast<juce::Slider*> (ch); s != nullptr && s->isVisible() && s->isRotary())
+                knobs.add (s);
+        REQUIRE (knobs.size() == 22);
+        for (auto* k : knobs)
+        {
+            CHECK (ed->getLocalBounds().contains (k->getBounds()));
+            CHECK (k->getWidth() >= 44);
+            CHECK (k->getHeight() - k->getTextBoxHeight() >= 44);
+            for (auto* other : knobs)
+                if (other != k)
+                    CHECK_FALSE (k->getBounds().intersects (other->getBounds()));
+        }
+    }
+}

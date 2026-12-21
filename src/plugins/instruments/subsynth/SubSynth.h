@@ -1,8 +1,10 @@
 #pragma once
 
 #include "core/PluginBase.h"
+#include "dsp/AntialiasedNonlinearity.h"
 #include "dsp/Oscillator.h"
 #include "dsp/StateVariableFilter.h"
+#include "dsp/StereoChorus.h"
 #include "dsp/Lfo.h"
 #include "dsp/ModMatrix.h"
 #include "dsp/VoiceExpression.h"
@@ -39,6 +41,10 @@ namespace dishsoap
         std::array<dsp::ModSlot, 4> modSlots {};
 
         float level = 0.4f;
+        // Appended analog character & stereo space controls (default 0 = bit-identical legacy recall).
+        float drive  = 0.0f;    // pre-filter ADAA warm saturation
+        float drift  = 0.0f;    // per-voice organic pitch/filter micro-drift + subtle pan spread
+        float chorus = 0.0f;    // built-in stereo BBD-style ensemble chorus
     };
 
     // Audio-thread-owned state shared across voices. Glide needs to know what
@@ -55,8 +61,9 @@ namespace dishsoap
     {
     public:
         SubSynthVoice (const SubSynthParams& sharedParams, SubSynthShared& sharedState,
-                       const dsp::ExpressiveSynthesiser& expressiveSynth)
-            : params (sharedParams), shared (sharedState), expressionSource (expressiveSynth) {}
+                       const dsp::ExpressiveSynthesiser& expressiveSynth, int voiceIdx = 0)
+            : params (sharedParams), shared (sharedState), expressionSource (expressiveSynth),
+              voiceIndex (voiceIdx) {}
 
         bool canPlaySound (juce::SynthesiserSound*) override { return true; }
 
@@ -87,6 +94,9 @@ namespace dishsoap
             shared.lastNoteHz = noteHz;
 
             osc1.reset(); osc2.reset(); subOsc.reset(); filter.reset();
+            driveSat.reset();
+            driveWasActive = false;
+            driftPhase = std::fmod ((double) voiceIndex * 0.173 + (double) midiNote * 0.061, 1.0);
             lfoCycles = {};
             ampEnv.noteOn(); filterEnv.noteOn();
         }
@@ -121,9 +131,13 @@ namespace dishsoap
         dsp::VoiceExpressionState expression;
         dsp::Oscillator osc1, osc2, subOsc;
         dsp::StateVariableFilter filter;
+        dsp::AntialiasedTanh driveSat;
+        bool driveWasActive = false;
         juce::ADSR ampEnv, filterEnv;
         juce::Random rng;             // white noise; no allocation, audio-thread safe
         std::array<double, 2> lfoCycles {};
+        double driftPhase = 0.0;
+        int voiceIndex = 0;
         float noteHz = 440.0f, level = 1.0f;
         float currentHz = 440.0f;     // glides toward noteHz
     };
@@ -152,5 +166,6 @@ namespace dishsoap
         dsp::ExpressiveSynthesiser synth;
         SubSynthParams params;
         SubSynthShared shared;
+        dsp::StereoChorus stereoChorus;
     };
 }

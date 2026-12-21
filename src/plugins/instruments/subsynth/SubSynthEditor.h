@@ -31,6 +31,9 @@ namespace dishsoap
             addKnob ("fenvamt", "Envelope amount");
             addKnob ("fatt", "Attack"); addKnob ("fdec", "Decay"); addKnob ("fsus", "Sustain"); addKnob ("frel", "Release");
             addKnob ("aatt", "Attack"); addKnob ("adec", "Decay"); addKnob ("asus", "Sustain"); addKnob ("arel", "Release");
+            addKnob ("drive",   "Drive");
+            addKnob ("drift",   "Drift");
+            addKnob ("chorus",  "Chorus");
             addKnob ("level",   "Level");
 
             // What each number is, as the voice uses it: Detune in cents,
@@ -42,7 +45,7 @@ namespace dishsoap
             pui::showUnit (dial ("detune"), " ct");
             pui::showUnit (dial ("glide"), " ms");
             pui::showAsFrequency (dial ("cutoff"));
-            for (auto* id : { "oscmix", "sublevel", "noise", "reso", "fsus", "asus", "level" })
+            for (auto* id : { "oscmix", "sublevel", "noise", "reso", "fsus", "asus", "drive", "drift", "chorus", "level" })
                 pui::showAsPercent (dial (id));
             for (auto* id : { "fatt", "fdec", "frel", "aatt", "adec", "arel" })
                 pui::showUnit (dial (id), " s");
@@ -62,6 +65,9 @@ namespace dishsoap
             dial ("sublevel").setTooltip ("Level of the sub oscillator, a square wave one octave below the note.");
             dial ("detune").setTooltip ("How far oscillator 2 is tuned away from oscillator 1, in cents.");
             dial ("fenvamt").setTooltip ("How far the filter envelope opens the cutoff, in octaves.");
+            dial ("drive").setTooltip ("Pre-filter analog saturation warmth.");
+            dial ("drift").setTooltip ("Organic per-voice pitch/filter micro-drift and subtle stereo voice spread.");
+            dial ("chorus").setTooltip ("Built-in stereo BBD ensemble chorus for wide lush chords and pads.");
 
             osc1 = std::make_unique<WaveSelector> (state, "osc1");
             osc2 = std::make_unique<WaveSelector> (state, "osc2");
@@ -80,7 +86,7 @@ namespace dishsoap
             // route reads does nothing.
             modMatrix->fadeUnroutedLfos();
 
-            setSize (860, 650 + 12 + ModMatrixPanel::preferredHeight - 170);
+            setSize (940, 650 + 12 + ModMatrixPanel::preferredHeight - 170);
         }
 
         ~SubSynthEditor() override { setLookAndFeel (nullptr); }
@@ -149,9 +155,9 @@ namespace dishsoap
             r.removeFromBottom (10);
             auto bottom = r;
 
-            // Top row: Oscillators | Filter | Output.
+            // Top row: Oscillators | Filter | Character & Output.
             auto oscC = top.removeFromLeft (330); top.removeFromLeft (10);
-            auto outC = top.removeFromRight (150); top.removeFromRight (10);
+            auto outC = top.removeFromRight (224); top.removeFromRight (10);
             auto filC = top;
             setSection (0, oscC); setSection (1, filC); setSection (2, outC);
 
@@ -193,10 +199,14 @@ namespace dishsoap
             placeKnob ("reso",    fi.removeFromLeft (fkw), bigDial);
             placeKnob ("fenvamt", fi, bigDial);
 
-            // ── Output ── (level at the same size and height as the filter's)
-            auto ou = outC.reduced (12); ou.removeFromTop (22);
-            ou.removeFromTop (bigPad);
-            placeKnob ("level", ou, bigDial);
+            // ── Character & Output ── (2x2 grid: Drive, Drift / Chorus, Level)
+            auto ou = outC.reduced (10); ou.removeFromTop (20);
+            auto row1 = ou.removeFromTop (ou.getHeight() / 2);
+            const int okw = row1.getWidth() / 2;
+            placeKnob ("drive",  row1.removeFromLeft (okw));
+            placeKnob ("drift",  row1);
+            placeKnob ("chorus", ou.removeFromLeft (okw));
+            placeKnob ("level",  ou);
 
             // ── Amp Env ── (display on top, ADSR row below)
             auto ae = ampC.reduced (12); ae.removeFromTop (22);
@@ -401,7 +411,7 @@ namespace dishsoap
 
         struct Section { juce::String title; juce::Rectangle<int> bounds; };
         std::vector<Section> sections {
-            { "OSCILLATORS", {} }, { "FILTER", {} }, { "OUTPUT", {} },
+            { "OSCILLATORS", {} }, { "FILTER", {} }, { "CHARACTER & OUTPUT", {} },
             { "VOLUME ENVELOPE", {} }, { "FILTER ENVELOPE", {} } };
         void setSection (int i, juce::Rectangle<int> r) { sections[(size_t) i].bounds = r; }
 

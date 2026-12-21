@@ -42,18 +42,18 @@ namespace dishsoap
                 refreshUserTableUi();
             };
 
-            const char* ids[]    = { "position", "unison", "detune", "width",
+            const char* ids[]    = { "position", "unison", "detune", "width", "sublevel",
                                      "cutoff", "reso", "fenvamt",
                                      "fatt", "fdec", "fsus", "frel",
                                      "aatt", "adec", "asus", "arel",
                                      "lforate", "lfodepth",
-                                     "glide", "level" };
-            const char* labels[] = { "Position", "Unison", "Detune", "Width",
+                                     "glide", "drive", "chorus", "level" };
+            const char* labels[] = { "Position", "Unison", "Detune", "Width", "Sub",
                                      "Cutoff", "Resonance", "Envelope amount",
                                      "Filter attack", "Filter decay", "Filter sustain", "Filter release",
                                      "Attack", "Decay", "Sustain", "Release",
                                      "Rate", "Depth",
-                                     "Glide", "Level" };
+                                     "Glide", "Drive", "Chorus", "Level" };
             for (int i = 0; i < (int) std::size (ids); ++i)
                 addKnob (ids[i], labels[i]);
 
@@ -89,13 +89,16 @@ namespace dishsoap
             filterBox.setTooltip ("Which part of the sound the filter keeps: low, high or a band in between");
             knobs["fenvamt"].slider->setTooltip ("How far the filter envelope opens the cutoff");
             knobs["unison"].slider->setTooltip ("How many copies of each note play, detuned against each other");
+            knobs["sublevel"].slider->setTooltip ("Clean sine sub-oscillator one octave below the note.");
+            knobs["drive"].slider->setTooltip ("Pre-filter analog saturation warmth.");
+            knobs["chorus"].slider->setTooltip ("Built-in stereo ensemble chorus for wide lush pads and keys.");
             lfoShapeBox.setTooltip ("LFO 1 shape: applies when Depth is above zero or a modulation route uses LFO 1");
             knobs["lforate"].slider->setTooltip ("LFO 1 rate: applies when Depth is above zero or a modulation route uses LFO 1");
             for (const char* id : { "fatt", "fdec", "fsus", "frel" })
                 knobs[id].slider->setTooltip ("Filter envelope: applies when Envelope amount is above zero or a modulation route uses Filter Env");
             updateActive();
 
-            setSize (960, 692 + ModMatrixPanel::preferredHeight - 170);
+            setSize (1060, 692 + ModMatrixPanel::preferredHeight - 170);
             refreshUserTableUi();
             startTimerHz (30);
         }
@@ -163,7 +166,7 @@ namespace dishsoap
             wt.removeFromTop (6);
             picker.setBounds (wt.removeFromTop (44));
             wt.removeFromTop (4);
-            layoutKnobRow (wt, { "position", "unison", "detune", "width" });
+            layoutKnobRow (wt, { "position", "unison", "detune", "width", "sublevel" });
 
             // Right column: FILTER / AMP / LFO+OUT stacked.
             auto right = body;
@@ -195,13 +198,13 @@ namespace dishsoap
             cards[3].bounds = right;                         // LFO + OUTPUT
             {
                 auto r = cards[3].bounds.reduced (8); r.removeFromTop (20);
-                auto combos = r.removeFromLeft (r.getWidth() / 4);
+                auto combos = r.removeFromLeft (112);
                 auto c1 = combos.removeFromTop (combos.getHeight() / 2);
                 lfoShapeLabel = c1.removeFromTop (13);
                 lfoShapeBox.setBounds (c1.reduced (2).withHeight (pui::knobgrid::control));
                 lfoTargetLabel = combos.removeFromTop (13);
                 lfoTargetBox.setBounds (combos.reduced (2).withHeight (pui::knobgrid::control));
-                layoutKnobRow (r, { "lforate", "lfodepth", "glide", "level" });
+                layoutKnobRow (r, { "lforate", "lfodepth", "glide", "drive", "chorus", "level" });
             }
             modMatrix->setBounds (modC);
         }
@@ -512,7 +515,7 @@ namespace dishsoap
             Knob k; k.label = label;
             k.slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag,
                                                        juce::Slider::TextBoxBelow);
-            k.slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 13);   // room for the unit; the narrowest dial is 101 wide
+            k.slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 13);
             k.slider->setColour (juce::Slider::textBoxTextColourId, pui::dim);
             k.slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             k.slider->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
