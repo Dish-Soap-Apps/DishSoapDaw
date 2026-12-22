@@ -13,6 +13,21 @@ on:
         type: boolean
         required: false
         default: false
+      build_linux:
+        description: Build Linux packages and tests
+        type: boolean
+        required: false
+        default: true
+      build_macos:
+        description: Build macOS universal package and tests
+        type: boolean
+        required: false
+        default: true
+      build_windows:
+        description: Build Windows x64 package and tests
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -53,6 +68,22 @@ jobs:
         if: inputs.draft_release
         run: python3 scripts/release_notes.py --check --final
 
+      - name: Check platform selection
+        env:
+          BUILD_LINUX: ${{ inputs.build_linux }}
+          BUILD_MACOS: ${{ inputs.build_macos }}
+          BUILD_WINDOWS: ${{ inputs.build_windows }}
+          DRAFT_RELEASE: ${{ inputs.draft_release }}
+        run: |
+          if [[ "$BUILD_LINUX" != "true" && "$BUILD_MACOS" != "true" && "$BUILD_WINDOWS" != "true" ]]; then
+            echo "::error::Select at least one platform to build."
+            exit 1
+          fi
+          if [[ "$DRAFT_RELEASE" == "true" && ( "$BUILD_LINUX" != "true" || "$BUILD_MACOS" != "true" || "$BUILD_WINDOWS" != "true" ) ]]; then
+            echo "::error::A draft release requires all three platforms (Linux, macOS, Windows)."
+            exit 1
+          fi
+
       - name: Refuse a version that is already released, or a branch other than main
         if: inputs.draft_release
         env:
@@ -71,6 +102,7 @@ jobs:
   # Ubuntu 22.04 is the oldest glibc the Linux downloads support.
   linux:
     name: Linux package and tests
+    if: inputs.build_linux
     needs: check
     runs-on: ubuntu-22.04
     timeout-minutes: 350
@@ -245,6 +277,7 @@ jobs:
   # One build for Apple silicon and Intel Macs.
   macos:
     name: macOS package
+    if: inputs.build_macos
     needs: check
     runs-on: macos-15
     timeout-minutes: 350
@@ -318,6 +351,7 @@ jobs:
 
   windows:
     name: Windows package
+    if: inputs.build_windows
     needs: check
     runs-on: windows-2022
     timeout-minutes: 350
@@ -361,17 +395,34 @@ jobs:
 
   # Apart from the packages, so a failing test does not hold back a test build.
   # A draft release does need these to pass.
-  tests:
-    name: ${{ matrix.name }} tests
+  macos-tests:
+    name: macOS tests
+    if: inputs.build_macos
     needs: check
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
     timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: macOS, os: macos-15}
-          - {name: Windows, os: windows-2022}
+
+    steps:
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build the tests
+        run: cmake --build build --config Release --target DishSoapApp DishSoapAudio DishSoapTests
+
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  windows-tests:
+    name: Windows tests
+    if: inputs.build_windows
+    needs: check
+    runs-on: windows-2022
+    timeout-minutes: 350
 
     steps:
       - name: Keep line endings as they are
@@ -391,7 +442,7 @@ jobs:
   draft-release:
     name: Draft release
     if: inputs.draft_release
-    needs: [check, linux, macos, windows, tests]
+    needs: [check, linux, macos, windows, macos-tests, windows-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

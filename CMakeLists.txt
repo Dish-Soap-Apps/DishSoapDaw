@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  See ROADMAP.md for priorities and docs/ARCHITECTURE.md for architecture.
 # ───────────────────────────────────────────────────────────────────────────
 project(DishSoap
-    VERSION 0.1.0
+    VERSION 0.1.1
     DESCRIPTION "Dish Soap DAW — an open-source cross-platform digital audio workstation"
     LANGUAGES C CXX)
 

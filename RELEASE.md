@@ -170,6 +170,8 @@ To build a single generator: `cpack -G ZIP`.
 
 Without **draft release** ticked, it makes **test builds**: each finished
 package is attached to the run, under *Artifacts*, even if another job fails.
+You can also toggle Linux, macOS, and Windows individually for test builds
+(draft releases require all three).
 Compiling carries on past the first error, so one run shows as many problems as
 it can. A full run takes hours. GitHub's standard machines are free for public
 repositories; in a private one they use up the account's allowance, then cost

@@ -6,7 +6,7 @@
 #include "ActionButton.h"
 
 #ifndef JUCE_APPLICATION_VERSION_STRING
- #define JUCE_APPLICATION_VERSION_STRING "0.1.0"   // fallback if the app define is absent
+ #define JUCE_APPLICATION_VERSION_STRING "0.1.1"   // fallback if the app define is absent
 #endif
 
 namespace dishsoap

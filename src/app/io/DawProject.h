@@ -163,7 +163,7 @@ namespace dishsoap::dawproject
     // ── Export Dish Soap ProjectModel -> .dawproject ZIP archive ──────────────
     inline ExportResult exportDawProject (const ProjectModel& model,
                                           const juce::File& targetFile,
-                                          const juce::String& appVersion = "0.1.0")
+                                          const juce::String& appVersion = "0.1.1")
     {
         ExportResult result;
         if (targetFile == juce::File())

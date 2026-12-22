@@ -2044,7 +2044,11 @@ namespace dishsoap
             host.name = "Dish Soap";
             host.vendor = "Dish Soap";
             host.url = "https://github.com/Dish-Soap-Apps/DishSoapDaw";
-            host.version = "0.1.0";
+           #ifdef JUCE_APPLICATION_VERSION_STRING
+            host.version = JUCE_APPLICATION_VERSION_STRING;
+           #else
+            host.version = "0.1.1";
+           #endif
             host.get_extension = [] (const clap_host_t*, const char* id) -> const void*
             {
                 if (std::strcmp (id, CLAP_EXT_LOG) == 0) return &hostLog;

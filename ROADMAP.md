@@ -8,7 +8,7 @@ a complete implementation log. Shipped changes belong in
 
 It is read through and brought up to date for every release.
 
-**Last reviewed for:** 0.1.0
+**Last reviewed for:** 0.1.1
 
 ## Product contract
 

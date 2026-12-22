@@ -10,9 +10,64 @@ release has not been published yet.
 
 ## Unreleased
 
-Nothing yet. Everything so far is part of 0.1.0.
+Nothing yet. Everything so far is part of 0.1.1.
 
-## 0.1.0 alpha — forthcoming
+## 0.1.1 alpha — forthcoming
+
+Cross-platform alpha update with major instrument/amp revamps, mastering export,
+hardware inserts, expanded MCP analysis, DSP/stability fixes, and Linux/PipeWire
+startup audio recovery.
+
+### Added
+
+- **Mastering export, hardware inserts, edit groups, and DAWproject I/O:**
+  true-peak limiting, LUFS metering/targeting, and TPDF dither in mix export;
+  hardware I/O inserts; track edit groups; and `.dawproject` import/export.
+- **MCP mix analysis stereo & phase checks:** `analyze_mix` now reports stereo
+  correlation, stereo width, L/R balance, low-end phase check, and crest factor.
+- **Inline MCP/agent bundled plugin guide:** `list_plugins` and
+  `get_plugin_info` now expose descriptions, sound/usage tips, preset
+  inventories, and drum note maps directly inline.
+- **New boutique presets:** added 8 boutique rigs for Dish Soap Amp (presets
+  `48–55`), 6 Studio/Metal/Acoustic presets for Dish Soap Guitar (`38–43`), and
+  new presets across SubSynth, WaveTable, Keys, and Circuit.
+
+### Changed
+
+- **Dish Soap Circuit:** revamped into a circuit-bent toy keyboard playground
+  with 7 toy voices, hardware circuit-bend parameters (clock starve, pitch sag,
+  bit/bus corruption, filter chaos), and an interactive Body Contact pad.
+- **Dish Soap Amp:** upgraded multi-topology 12AX7 preamp (asymmetric triode
+  shaping, bounded dynamic grid shift, bright cap, inter-stage HPFs, 4th tight
+  metal stage), 512-tap midband-normalized cabinet/mic IRs, FDN reverb with
+  clean dry isolation, and level-matched rigs.
+- **Dish Soap Guitar:** added linear RLC resonant pickup voicings (Humbucker /
+  Single Coil), pluck bloom, fret/slide noise, shimmer, per-sample
+  callback-invariant vibrato with CC1 mod-wheel support, and expanded Advanced
+  drawer controls.
+- **SubSynth, WaveTable, Keys & StarterContent:** added analog drive,
+  oscillator drift, sub-oscillator, and stereo chorus to SubSynth and WaveTable;
+  added Keys finishing FX and upgraded StarterContent drum kits.
+- **Effects upgrades:** added TapeMachine ADAA antialiasing, plus Compressor,
+  Limiter, and Imager utility/metering upgrades.
+
+### Fixed
+
+- **Linux/PipeWire startup audio device recovery:** added progressive fallback
+  `(2, 16) -> (2, 2) -> (0, 2)` when ALSA capture fails (`-2 ENOENT`), automatic
+  recovery from persisted empty `DEVICESETUP` XML without poisoning future
+  launches, and a deferred single startup alert that never blocks the splash
+  screen.
+- **Audio engine, model, export, and UI reliability:** fixed overlapping MIDI
+  notes canceling each other out, export fidelity issues, and shell/editor UI
+  bugs.
+- **CLAP hosting, sandbox, and agent validation:** fixed CLAP hosting edge
+  cases, isolated plugin sandbox transport/worker reliability, and agent input
+  validation.
+- **Bundled plugin DSP and safety:** fixed parameter smoothers, MIDI FX, DSP
+  edge cases, and audio-thread safety issues across the bundled plugin suite.
+
+## 0.1.0 alpha — 2026-12-03
 
 The first public release: an early alpha for Linux, macOS and Windows.
 
