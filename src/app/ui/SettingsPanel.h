@@ -602,9 +602,10 @@ namespace dishsoap
                 {
                     chooser = std::make_unique<juce::FileChooser> (
                         "Choose the default samples folder", settings.getSamplesFolder());
+                    juce::Component::SafePointer<FoldersTab> safe (this);
                     chooser->launchAsync (juce::FileBrowserComponent::openMode
                                         | juce::FileBrowserComponent::canSelectDirectories,
-                        [safe = juce::Component::SafePointer<FoldersTab> (this)] (const juce::FileChooser& fc)
+                        [safe] (const juce::FileChooser& fc)
                         {
                             if (safe == nullptr) return;
                             const auto selected = fc.getResult();

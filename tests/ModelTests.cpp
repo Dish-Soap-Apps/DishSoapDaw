@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#include <algorithm>
 #include <tuple>
 #include <type_traits>
 
@@ -17319,7 +17320,7 @@ TEST_CASE ("Audio clip tempo anchors use local tempo at clip start across tempo 
     model.setBpm (120.0);
     model.addTempoPoint (4.0, 90.0);   // 90 BPM from beat 4 onward
     auto track = model.tracks().getChild (0);
-    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/local-tempo.wav"));
+    const auto srcId = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/local-tempo.wav"));
     const double afterChange = model.beatsToSeconds (6.0);
 
     auto clip = model.addClip (track, srcId, afterChange, 2.0, "Late clip");
@@ -17342,7 +17343,7 @@ TEST_CASE ("Looped audio split keeps phase and disables looping on mid-cycle rig
 {
     ProjectModel model;
     auto track = model.tracks().getChild (0);
-    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/loop-split.wav"));
+    const auto srcId = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/loop-split.wav"));
     // 6 s clip with a 2 s loop (3 cycles), followTempo off so source == output 1:1.
     auto clip = model.addClip (track, srcId, 0.0, 6.0, "Loop");
     model.setClipFollowTempo (clip, false);
@@ -17370,7 +17371,7 @@ TEST_CASE ("Auto-crossfade clears sole/boundary auto fades, preserves manual fad
 {
     ProjectModel model;
     auto track = model.tracks().getChild (0);
-    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/xfade.wav"));
+    const auto srcId = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/xfade.wav"));
     auto a = model.addClip (track, srcId, 0.0, 4.0, "A");
     auto b = model.addClip (track, srcId, 1.0, 0.5, "B");   // completely inside A!
 
@@ -17465,7 +17466,7 @@ TEST_CASE ("compTakeRange and sliceAudioClipToNewTracks rebase clip automation a
 {
     ProjectModel model;
     auto track = model.tracks().getChild (0);
-    const auto srcId = model.addAudioSource (juce::File ("/tmp/dishsoap-test/take-auto.wav"));
+    const auto srcId = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/take-auto.wav"));
     auto clip = model.addClip (track, srcId, 1.0, 4.0, "Take");
     model.addClipAutomationPoint (clip, ids::gainDb.toString(), 2.0, -6.0f);
 
@@ -17484,7 +17485,7 @@ TEST_CASE ("compTakeRange and sliceAudioClipToNewTracks rebase clip automation a
     vocalClip.appendChild (juce::ValueTree (ids::VocalPitchEdits), nullptr);
     vocalClip.appendChild (juce::ValueTree (ids::VocalNoteStructure), nullptr);
     auto replaced = model.replaceClipRegionWithRender (
-        vocalClip, juce::File ("/tmp/dishsoap-test/rendered-vox.wav"), 0.0, 2.0);
+        vocalClip, juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/rendered-vox.wav"), 0.0, 2.0);
     REQUIRE (replaced.isValid());
     CHECK_FALSE (replaced.getChildWithName (ids::VocalPitchEdits).isValid());
     CHECK_FALSE (replaced.getChildWithName (ids::VocalNoteStructure).isValid());
@@ -17593,10 +17594,10 @@ TEST_CASE ("Phase-locked edit groups synchronize split, delete, warp, and quick-
     model.setTrackEditGroup (oh,    gid);
     CHECK (model.tracksInEditGroup (gid).size() == 3);
 
-    const auto srcKick  = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-kick.wav"));
-    const auto srcSnare = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-snare.wav"));
-    const auto srcOh    = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-oh.wav"));
-    const auto srcVox   = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-vox.wav"));
+    const auto srcKick  = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/drums-kick.wav"));
+    const auto srcSnare = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/drums-snare.wav"));
+    const auto srcOh    = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/drums-oh.wav"));
+    const auto srcVox   = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/drums-vox.wav"));
 
     auto cKick  = model.addClip (kick,  srcKick,  1.0, 4.0, "Kick 1");
     auto cSnare = model.addClip (snare, srcSnare, 1.0, 4.0, "Snare 1");
@@ -17674,9 +17675,9 @@ TEST_CASE ("Phase-locked edit groups synchronize split, delete, warp, and quick-
     CHECK (ProjectModel::getWarpMarkers (model.getSourceById (srcOh)).empty());
 
     // 5. Phase-locked quick-swipe comping & full-take switching across all drum mics.
-    const auto srcKick2  = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-kick-t2.wav"));
-    const auto srcSnare2 = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-snare-t2.wav"));
-    const auto srcOh2    = model.addAudioSource (juce::File ("/tmp/dishsoap-test/drums-oh-t2.wav"));
+    const auto srcKick2  = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/drums-kick-t2.wav"));
+    const auto srcSnare2 = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/drums-snare-t2.wav"));
+    const auto srcOh2    = model.addAudioSource (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("dishsoap-test/drums-oh-t2.wav"));
     auto k2 = model.addClip (kick,  srcKick2,  1.0, 4.0, "Kick 2");
     auto s2 = model.addClip (snare, srcSnare2, 1.0, 4.0, "Snare 2");
     auto o2 = model.addClip (oh,    srcOh2,    1.0, 4.0, "OH 2");
