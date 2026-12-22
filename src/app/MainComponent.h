@@ -883,6 +883,8 @@ namespace dishsoap
         std::atomic<bool> midiRecording { false };
         std::atomic<bool> midiRecordOverflowed { false };
         std::atomic<int> midiRecordWriters { 0 };
+        bool startupAudioWarningShown = false;
+        bool startupAudioOutputOnly = false;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
     };

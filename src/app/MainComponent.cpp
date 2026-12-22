@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "core/LinuxRealtime.h"
+#include "core/AudioDeviceStartup.h"
 #include "io/VocalPreparation.h"
 #include "ui/VocalExportPreparation.h"
 #include "hosting/PluginSandboxEligibility.h"
@@ -2371,25 +2372,26 @@ namespace dishsoap
             return;
         }
 
-        // Start with the first 2 inputs / up to 16 outputs. Settings > Audio
-        // can enable as many as 16 inputs for independent multi-track capture;
-        // asking for all 16 here would make a small built-in device try to open
-        // a channel mask it cannot provide.
-        // macOS asks for microphone
-        // permission on first launch (text set in CMakeLists). Restore the saved
-        // device (interface / sample rate / buffer) if we have one.
-        setAudioChannels (2, 16, settings.getAudioDeviceState().get());
+        // Attach audioSourcePlayer cleanly without probing failing duplex
+        // defaults, then open saved/default hardware with progressive fallback
+        // down to (2, 2) and output-only (0, 2) for capture-less setups.
+        setAudioChannels (0, 0, nullptr);
+        const auto savedAudioXml = settings.getAudioDeviceState();
+        const auto audioStartup = audio_startup::openStartupAudioDevice (
+            deviceManager, savedAudioXml.get());
+        startupAudioOutputOnly = audioStartup.opened && audioStartup.outputOnlyFallback;
+        refreshMidiInputs();
         deviceManager.addChangeListener (this);   // persist device changes
         engine.setCueGainDb (settings.getCueGainDb());
         updateMonitorRouting();
         updateCueRouting();
 
-        // No device opened (saved interface unplugged AND no default worked):
-        // say so — otherwise the app looks fine but produces silence.
-        if (deviceManager.getCurrentAudioDevice() == nullptr)
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon,
-                "No audio device",
-                "Couldn't open an audio device. Check Settings > Audio.");
+        // Replace an empty persisted DEVICESETUP XML immediately once a real
+        // working device opens so subsequent launches stay healthy.
+        if (audioStartup.opened && audioStartup.discardedEmptySavedState)
+            if (auto xml = deviceManager.createStateXml();
+                audio_startup::hasUsableSavedAudioDevice (xml.get()))
+                settings.setAudioDeviceState (std::move (xml));
 
         if (splash != nullptr) splash->setStage (0.65f);
 
@@ -2417,6 +2419,29 @@ namespace dishsoap
                     // crashed with unsaved edits — offer to bring them back.
                     safe->offerStartupRecovery();
                     safe->maybeOpenFirstRunTour();
+                }
+
+                // Defer any "No audio device" alert until after the splash
+                // fades out so it never blocks or obscures the loading screen.
+                if (safe->deviceManager.getCurrentAudioDevice() == nullptr
+                    && ! safe->startupAudioWarningShown)
+                {
+                    safe->startupAudioWarningShown = true;
+                    juce::Timer::callAfterDelay (900, [safe]
+                    {
+                        if (safe == nullptr || safe->deviceManager.getCurrentAudioDevice() != nullptr)
+                            return;
+                        AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon,
+                            "No audio device",
+                            "Couldn't open an audio device. Check Settings > Audio.");
+                    });
+                }
+                else if (safe->startupAudioOutputOnly)
+                {
+                    safe->startupAudioOutputOnly = false;
+                    safe->statusLabel.setText (
+                        "Audio output ready (no microphone/input detected - check Settings > Audio to enable input).",
+                        juce::dontSendNotification);
                 }
             };
 
@@ -2491,7 +2516,10 @@ namespace dishsoap
         // so the next launch restores it instead of falling back to defaults.
         if (source == &deviceManager)
         {
-            settings.setAudioDeviceState (deviceManager.createStateXml());
+            if (audio_startup::shouldPersistAudioDeviceState (deviceManager))
+                if (auto xml = deviceManager.createStateXml();
+                    audio_startup::hasUsableSavedAudioDevice (xml.get()))
+                    settings.setAudioDeviceState (std::move (xml));
             updateMonitorRouting();
             updateCueRouting();
             rebuildEngineState();

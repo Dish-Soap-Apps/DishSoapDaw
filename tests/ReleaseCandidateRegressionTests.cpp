@@ -6,6 +6,7 @@
 #include "io/ProjectMedia.h"
 #include "io/ProjectBackups.h"
 #include "io/ProjectVersions.h"
+#include "core/AudioDeviceStartup.h"
 
 using namespace dishsoap;
 
@@ -651,4 +652,293 @@ TEST_CASE ("A recording header failure cannot start a take", "[release-audit]")
     CHECK (recorder.hasError());
     CHECK_FALSE (recorder.isActive());
     CHECK (recorder.getSamplesWritten() == 0);
+}
+
+namespace
+{
+    struct FakeDeviceConfig
+    {
+        bool failWithInput = false;
+        int maxOutputs = 16;
+        juce::StringArray outputNames { "Fake Default Output" };
+        juce::StringArray inputNames { "Fake Default Input" };
+        juce::StringArray failOutputNames;
+        int defaultOutputIndex = 0;
+        int defaultInputIndex = 0;
+    };
+
+    class FakeAudioIODevice final : public juce::AudioIODevice
+    {
+    public:
+        FakeAudioIODevice (juce::String name, juce::String type,
+                           juce::String inName, juce::String outName,
+                           const FakeDeviceConfig& cfg)
+            : AudioIODevice (std::move (name), std::move (type)),
+              inputName (std::move (inName)),
+              outputName (std::move (outName)),
+              config (cfg) {}
+
+        juce::StringArray getOutputChannelNames() override
+        {
+            juce::StringArray names;
+            for (int i = 0; i < config.maxOutputs; ++i)
+                names.add ("Out " + juce::String (i + 1));
+            return names;
+        }
+        juce::StringArray getInputChannelNames() override { return { "In 1", "In 2" }; }
+        juce::Array<double> getAvailableSampleRates() override { return { 48000.0 }; }
+        juce::Array<int> getAvailableBufferSizes() override { return { 512 }; }
+        int getDefaultBufferSize() override { return 512; }
+
+        juce::String open (const juce::BigInteger& inputs,
+                           const juce::BigInteger& outputs,
+                           double sampleRate,
+                           int bufferSizeSamples) override
+        {
+            const bool hasInput = inputName.isNotEmpty() && ! inputs.isZero();
+            if (hasInput && config.failWithInput)
+            {
+                lastError = "No such file or directory";
+                return lastError;
+            }
+            if (outputName.isNotEmpty() && config.failOutputNames.contains (outputName))
+            {
+                lastError = "Device busy";
+                return lastError;
+            }
+            if (outputs.countNumberOfSetBits() > config.maxOutputs)
+            {
+                lastError = "Invalid channel count";
+                return lastError;
+            }
+
+            activeInputs = hasInput ? inputs : juce::BigInteger();
+            activeOutputs = outputName.isNotEmpty() ? outputs : juce::BigInteger();
+            currentRate = sampleRate;
+            currentBuffer = bufferSizeSamples;
+            opened = true;
+            lastError.clear();
+            return {};
+        }
+
+        void close() override { opened = false; playing = false; }
+        bool isOpen() override { return opened; }
+        void start (juce::AudioIODeviceCallback*) override { playing = true; }
+        void stop() override { playing = false; }
+        bool isPlaying() override { return playing; }
+        juce::String getLastError() override { return lastError; }
+        int getCurrentBufferSizeSamples() override { return currentBuffer; }
+        double getCurrentSampleRate() override { return currentRate; }
+        int getCurrentBitDepth() override { return 32; }
+        juce::BigInteger getActiveOutputChannels() const override { return activeOutputs; }
+        juce::BigInteger getActiveInputChannels() const override { return activeInputs; }
+        int getOutputLatencyInSamples() override { return currentBuffer; }
+        int getInputLatencyInSamples() override { return currentBuffer; }
+
+    private:
+        juce::String inputName, outputName, lastError;
+        FakeDeviceConfig config;
+        juce::BigInteger activeInputs, activeOutputs;
+        double currentRate = 48000.0;
+        int currentBuffer = 512;
+        bool opened = false, playing = false;
+    };
+
+    class FakeAudioIODeviceType final : public juce::AudioIODeviceType
+    {
+    public:
+        FakeAudioIODeviceType (juce::String typeName, FakeDeviceConfig cfg)
+            : AudioIODeviceType (std::move (typeName)), config (std::move (cfg)) {}
+
+        void scanForDevices() override {}
+        juce::StringArray getDeviceNames (bool wantInputNames) const override
+        {
+            return wantInputNames ? config.inputNames : config.outputNames;
+        }
+        int getDefaultDeviceIndex (bool forInput) const override
+        {
+            return forInput ? config.defaultInputIndex : config.defaultOutputIndex;
+        }
+        int getIndexOfDevice (juce::AudioIODevice* d, bool asInput) const override
+        {
+            if (d == nullptr) return -1;
+            return getDeviceNames (asInput).indexOf (d->getName());
+        }
+        bool hasSeparateInputsAndOutputs() const override { return true; }
+        juce::AudioIODevice* createDevice (const juce::String& outName,
+                                           const juce::String& inName) override
+        {
+            if (outName.isNotEmpty() && ! config.outputNames.contains (outName))
+                return nullptr;
+            if (inName.isNotEmpty() && ! config.inputNames.contains (inName))
+                return nullptr;
+            const auto name = outName.isNotEmpty() ? outName : inName;
+            return new FakeAudioIODevice (name, getTypeName(), inName, outName, config);
+        }
+
+    private:
+        FakeDeviceConfig config;
+    };
+}
+
+TEST_CASE ("Audio startup rejects empty saved DEVICESETUP XML", "[audio-startup]")
+{
+    CHECK_FALSE (audio_startup::hasUsableSavedAudioDevice (nullptr));
+
+    auto wrongTag = juce::XmlDocument::parse ("<OTHER audioOutputDeviceName=\"Speakers\"/>");
+    CHECK_FALSE (audio_startup::hasUsableSavedAudioDevice (wrongTag.get()));
+
+    auto emptySetup = juce::XmlDocument::parse (
+        "<DEVICESETUP deviceType=\"ALSA\" audioOutputDeviceName=\"\" audioInputDeviceName=\"\">"
+        "  <MIDIINPUT name=\"Midi Through Port-0\" identifier=\"14-0\"/>"
+        "</DEVICESETUP>");
+    CHECK_FALSE (audio_startup::hasUsableSavedAudioDevice (emptySetup.get()));
+
+    auto outputOnly = juce::XmlDocument::parse (
+        "<DEVICESETUP deviceType=\"ALSA\" audioOutputDeviceName=\"Default ALSA Output\" audioInputDeviceName=\"\"/>");
+    CHECK (audio_startup::hasUsableSavedAudioDevice (outputOnly.get()));
+
+    auto inputOnly = juce::XmlDocument::parse (
+        "<DEVICESETUP deviceType=\"ALSA\" audioOutputDeviceName=\"\" audioInputDeviceName=\"Mic\"/>");
+    CHECK (audio_startup::hasUsableSavedAudioDevice (inputOnly.get()));
+
+    auto unified = juce::XmlDocument::parse (
+        "<DEVICESETUP deviceType=\"CoreAudio\" audioDeviceName=\"Built-in\"/>");
+    CHECK (audio_startup::hasUsableSavedAudioDevice (unified.get()));
+}
+
+TEST_CASE ("Audio startup falls back to output-only when capture open fails", "[audio-startup]")
+{
+    FakeDeviceConfig cfg;
+    cfg.failWithInput = true;
+    cfg.maxOutputs = 2;
+
+    juce::AudioDeviceManager dm;
+    dm.addAudioDeviceType (std::make_unique<FakeAudioIODeviceType> ("FakeALSA", cfg));
+    CHECK_FALSE (audio_startup::shouldPersistAudioDeviceState (dm));
+
+    const auto result = audio_startup::openStartupAudioDevice (dm, nullptr);
+    CHECK (result.opened);
+    CHECK (result.outputOnlyFallback);
+    CHECK_FALSE (result.discardedEmptySavedState);
+    REQUIRE (dm.getCurrentAudioDevice() != nullptr);
+    CHECK (audio_startup::shouldPersistAudioDeviceState (dm));
+    CHECK (dm.getCurrentAudioDevice()->getActiveOutputChannels().countNumberOfSetBits() == 2);
+    CHECK (dm.getCurrentAudioDevice()->getActiveInputChannels().countNumberOfSetBits() == 0);
+}
+
+TEST_CASE ("Audio startup discards empty saved XML and opens a working device", "[audio-startup]")
+{
+    FakeDeviceConfig cfg;
+    cfg.failWithInput = true;
+    cfg.maxOutputs = 2;
+
+    juce::AudioDeviceManager dm;
+    dm.addAudioDeviceType (std::make_unique<FakeAudioIODeviceType> ("FakeALSA", cfg));
+
+    auto emptySetup = juce::XmlDocument::parse (
+        "<DEVICESETUP deviceType=\"FakeALSA\" audioOutputDeviceName=\"\" audioInputDeviceName=\"\"/>");
+    const auto result = audio_startup::openStartupAudioDevice (dm, emptySetup.get());
+    CHECK (result.opened);
+    CHECK (result.discardedEmptySavedState);
+    CHECK (result.outputOnlyFallback);
+    REQUIRE (dm.getCurrentAudioDevice() != nullptr);
+    auto persisted = dm.createStateXml();
+    CHECK (audio_startup::hasUsableSavedAudioDevice (persisted.get()));
+}
+
+TEST_CASE ("Audio startup falls back from 16 outputs to stereo duplex on 2-channel hardware", "[audio-startup]")
+{
+    FakeDeviceConfig cfg;
+    cfg.failWithInput = false;
+    cfg.maxOutputs = 2;
+
+    juce::AudioDeviceManager dm;
+    dm.addAudioDeviceType (std::make_unique<FakeAudioIODeviceType> ("FakeALSA", cfg));
+
+    const auto result = audio_startup::openStartupAudioDevice (dm, nullptr);
+    CHECK (result.opened);
+    CHECK_FALSE (result.outputOnlyFallback);
+    REQUIRE (dm.getCurrentAudioDevice() != nullptr);
+    CHECK (dm.getCurrentAudioDevice()->getActiveInputChannels().countNumberOfSetBits() == 2);
+    CHECK (dm.getCurrentAudioDevice()->getActiveOutputChannels().countNumberOfSetBits() == 2);
+}
+
+TEST_CASE ("Audio startup recovers a saved duplex device by dropping failing input", "[audio-startup]")
+{
+    FakeDeviceConfig cfg;
+    cfg.failWithInput = true;
+    cfg.maxOutputs = 2;
+    cfg.outputNames = { "Default Out", "Saved Speakers" };
+    cfg.inputNames = { "Saved Mic" };
+
+    juce::AudioDeviceManager dm;
+    dm.addAudioDeviceType (std::make_unique<FakeAudioIODeviceType> ("FakeALSA", cfg));
+
+    auto saved = juce::XmlDocument::parse (
+        "<DEVICESETUP deviceType=\"FakeALSA\" audioOutputDeviceName=\"Saved Speakers\" audioInputDeviceName=\"Saved Mic\"/>");
+    const auto result = audio_startup::openStartupAudioDevice (dm, saved.get());
+    CHECK (result.opened);
+    CHECK (result.usedSavedState);
+    CHECK (result.outputOnlyFallback);
+    REQUIRE (dm.getCurrentAudioDevice() != nullptr);
+    CHECK (dm.getCurrentAudioDevice()->getName() == "Saved Speakers");
+    CHECK (dm.getCurrentAudioDevice()->getActiveInputChannels().countNumberOfSetBits() == 0);
+    CHECK (dm.getCurrentAudioDevice()->getActiveOutputChannels().countNumberOfSetBits() == 2);
+}
+
+TEST_CASE ("Audio startup skips low-priority virtual ALSA outputs during fallback", "[audio-startup]")
+{
+    FakeDeviceConfig cfg;
+    cfg.failWithInput = true;
+    cfg.maxOutputs = 2;
+    cfg.outputNames = {
+        "Broken Default",
+        "Discard all samples (playback) or generate zero samples (capture)",
+        "Rate Converter Plugin Using Libav/FFmpeg Library",
+        "Real Speakers"
+    };
+    cfg.failOutputNames = { "Broken Default" };
+    cfg.defaultOutputIndex = 0;
+
+    juce::AudioDeviceManager dm;
+    dm.addAudioDeviceType (std::make_unique<FakeAudioIODeviceType> ("FakeALSA", cfg));
+
+    const auto result = audio_startup::openStartupAudioDevice (dm, nullptr);
+    CHECK (result.opened);
+    CHECK (result.outputOnlyFallback);
+    REQUIRE (dm.getCurrentAudioDevice() != nullptr);
+    CHECK (dm.getCurrentAudioDevice()->getName() == "Real Speakers");
+}
+
+TEST_CASE ("Audio startup opens real host audio device from empty saved XML", "[.live-audio]")
+{
+    juce::AudioDeviceManager dm;
+    auto emptySetup = juce::XmlDocument::parse (
+        "<DEVICESETUP deviceType=\"ALSA\" audioOutputDeviceName=\"\" audioInputDeviceName=\"\">"
+        "  <MIDIINPUT name=\"Midi Through Port-0\" identifier=\"14-0\"/>"
+        "</DEVICESETUP>");
+
+    const auto startMs = juce::Time::getMillisecondCounterHiRes();
+    const auto result = audio_startup::openStartupAudioDevice (dm, emptySetup.get());
+    const auto elapsedMs = juce::Time::getMillisecondCounterHiRes() - startMs;
+
+    INFO ("elapsedMs=" << elapsedMs
+          << " opened=" << result.opened
+          << " outputOnlyFallback=" << result.outputOnlyFallback
+          << " discardedEmptySavedState=" << result.discardedEmptySavedState
+          << " lastError=" << result.lastError.toStdString());
+    if (auto* dev = dm.getCurrentAudioDevice())
+        INFO ("opened device=" << dev->getTypeName().toStdString()
+              << " / " << dev->getName().toStdString()
+              << " outCh=" << dev->getActiveOutputChannels().countNumberOfSetBits()
+              << " inCh=" << dev->getActiveInputChannels().countNumberOfSetBits());
+
+    CHECK (result.discardedEmptySavedState);
+    CHECK (result.opened);
+    REQUIRE (dm.getCurrentAudioDevice() != nullptr);
+    CHECK (dm.getCurrentAudioDevice()->getActiveOutputChannels().countNumberOfSetBits() >= 2);
+    CHECK (elapsedMs < 2000.0);
+    auto persisted = dm.createStateXml();
+    CHECK (audio_startup::hasUsableSavedAudioDevice (persisted.get()));
 }
